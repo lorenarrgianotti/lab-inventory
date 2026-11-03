@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNS EEG lab inventory</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* ============================================================
+   CONFIGURATION — the only part of this file you may need to edit.
+   Same Supabase project and the same personal accounts as the
+   SNS lab room booking system.
+   ============================================================ */
+const CONFIG = {
+  supabaseUrl:     "https://anrqyvwamarqpgcxqmwp.supabase.co",
+  supabaseAnonKey: "sb_publishable_8yd8of9evF_aOoz_d4HW_w_kLLKDh-9",
+  appTitle:        "SNS EEG lab inventory",
+  bookingUrl:      "https://lorenarrgianotti.github.io/lab-booking/",
+  chargeEveryDays: 90,   // Actiwatches not charged for longer are flagged
+  checkEveryDays:  90,   // EEG sets / stock not checked for longer are flagged
+};
+</script>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e3e6ea; --line-strong: #c9ced6;
+    --text: #1f2430; --muted: #6b7280; --accent: #2f6fdb; --accent-soft: #e8f0fe;
+    --danger: #c53030; --danger-soft: #fdecec; --warn: #a16207; --warn-soft: #fef6e0;
+    --ok: #2f7d4f; --ok-soft: #e7f5ec; --violet: #6d3fb5; --violet-soft: #f1ebfb;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  a { color: var(--accent); }
+
+  header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  .bar { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .bar h1 { font-size: 17px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .spacer { flex: 1; }
+  .nav { max-width: 1280px; margin: 0 auto; padding: 0 16px; display: flex; gap: 2px; overflow-x: auto; }
+  .nav button { border: 0; background: none; padding: 8px 12px 9px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .nav button:hover { color: var(--text); }
+  .nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .btn { border: 1px solid var(--line-strong); background: var(--panel); border-radius: 8px; padding: 6px 12px; white-space: nowrap; }
+  .btn:hover { background: #f2f4f7; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(0.95); }
+  .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .btn.quiet { border-color: transparent; color: var(--muted); background: transparent; }
+  .btn.small { padding: 3px 9px; font-size: 13px; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  main { max-width: 1280px; margin: 0 auto; padding: 16px 16px 48px; }
+  h2 { font-size: 18px; margin: 0; }
+  h3 { font-size: 15px; margin: 0; }
+
+  /* login */
+  .login { max-width: 360px; margin: 10vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+  .login h2 { margin: 0 0 4px; }
+  .login p { margin: 0 0 16px; color: var(--muted); }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; min-width: 0; }
+  .field label { font-size: 12.5px; color: var(--muted); }
+  .field input, .field select, .field textarea { border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 10px; background: #fff; width: 100%; }
+  .field textarea { min-height: 60px; resize: vertical; }
+  .error { color: var(--danger); font-size: 13px; margin: 6px 0 0; }
+  .note { color: var(--muted); font-size: 12.5px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+  .check input { width: 16px; height: 16px; }
+
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar input[type=search], .toolbar select, .toolbar input[type=date], .toolbar input[type=text] { border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 10px; background: #fff; }
+  .toolbar input[type=search] { min-width: 200px; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .chips .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 2px 0 6px; }
+  .chip { border: 1px solid var(--line-strong); background: var(--panel); border-radius: 999px; padding: 4px 11px; font-size: 13px; }
+  .chip:hover { background: #f2f4f7; }
+  .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .chip .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); margin-left: 6px; vertical-align: 1px; }
+  .chip.active .dot { background: #fff; }
+  .subtabs { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; }
+  .subtabs button { border: 0; background: var(--panel); padding: 6px 13px; }
+  .subtabs button + button { border-left: 1px solid var(--line-strong); }
+  .subtabs button.active { background: var(--accent); color: #fff; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .kithead { padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .kithead .meta { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .kithead .meta b { color: var(--text); font-weight: 600; }
+
+  /* tables */
+  .tablewrap { overflow-x: auto; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .tbl th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em;
+    padding: 8px 10px; border-bottom: 1px solid var(--line-strong); white-space: nowrap; cursor: pointer; user-select: none; background: var(--panel); position: sticky; top: 0; }
+  .tbl th.nosort { cursor: default; }
+  .tbl td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .tbl tr.click { cursor: pointer; }
+  .tbl tr.click:hover td { background: #f7f9fc; }
+  .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tbl tr.section td { background: #f3f5f8; font-weight: 600; font-size: 12.5px; color: #3b4658; padding-top: 6px; padding-bottom: 6px; cursor: default; }
+  .tbl tr.low td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+  .tbl tr.warn td:first-child { box-shadow: inset 3px 0 0 #e0a100; }
+  .tbl td.bad { color: var(--danger); font-weight: 600; }
+  .tbl td.muted, .muted { color: var(--muted); }
+  .tbl td input, .tbl td select { width: 100%; min-width: 60px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; background: #fff; }
+  .tbl td input.qty { width: 74px; text-align: right; }
+  .tbl td input.changed, .tbl td select.changed { border-color: var(--accent); background: var(--accent-soft); }
+  .empty { padding: 26px; text-align: center; color: var(--muted); }
+
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.low { background: var(--danger-soft); color: var(--danger); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.info { background: var(--accent-soft); color: var(--accent); }
+  .pill.grey { background: #eef0f3; color: var(--muted); }
+  .pill.violet { background: var(--violet-soft); color: var(--violet); }
+
+  /* overview */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; cursor: pointer; }
+  .tile:hover { border-color: var(--line-strong); }
+  .tile .n { font-size: 26px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .tile .t { color: var(--muted); font-size: 13px; }
+  .tile.alert .n { color: var(--danger); }
+  .tile.good .n { color: var(--ok); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .card h3 { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card h3 .cnt { font-weight: 500; color: var(--muted); font-size: 13px; }
+  .card .scroll { max-height: 340px; overflow-y: auto; }
+  .card .ok { padding: 16px 14px; color: var(--ok); }
+
+  /* modal */
+  .backdrop { position: fixed; inset: 0; background: rgba(20,24,32,.45); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .modal { background: var(--panel); border-radius: 12px; width: 100%; max-width: 480px; max-height: 100%; overflow-y: auto; padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+  .modal.wide { max-width: 760px; }
+  .modal h3 { margin: 0 0 2px; font-size: 17px; }
+  .modal .sub { color: var(--muted); margin: 0 0 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .grid2 .full { grid-column: 1 / -1; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+  .actions .left { margin-right: auto; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1f2430; color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: 90vw; }
+  .toast.err { background: var(--danger); }
+  .stats { display: flex; gap: 22px; flex-wrap: wrap; margin: 4px 0 14px; }
+  .stats div { font-size: 12.5px; color: var(--muted); }
+  .stats b { display: block; font-size: 17px; color: var(--text); }
+  .mini { font-size: 13px; }
+  .mini h4 { margin: 14px 0 6px; font-size: 13px; }
+  .checklist { max-height: 46vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 10px; margin-bottom: 12px; }
+  .checklist label { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 3px 0; cursor: pointer; }
+  .spark { display: block; margin: 6px 0 4px; }
+  .banner { background: var(--accent-soft); border: 1px solid #c7d8f8; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .banner .field { margin: 0; }
+  .banner .field input { padding: 5px 8px; }
+  .setup { max-width: 640px; margin: 8vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+  .setup code { background: #f0f2f5; padding: 1px 5px; border-radius: 4px; }
+  .diff { font-size: 12.5px; color: #3b4658; }
+  .diff s { color: var(--muted); }
+  @media (max-width: 640px) {
+    header { position: static; }
+    #whoami, #pwBtn { display: none; }
+    .grid2 { grid-template-columns: 1fr; }
+    .cards { grid-template-columns: 1fr; }
+    .toolbar input[type=search] { min-width: 0; flex: 1; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <h1 id="appTitle">EEG lab inventory</h1>
+    <div class="spacer"></div>
+    <a class="btn quiet" id="bookingLink" target="_blank" rel="noopener" hidden>Room booking ↗</a>
+    <span class="hint" id="whoami" hidden></span>
+    <button id="exportBtn" class="btn quiet" hidden title="Download the whole inventory as an Excel file">Export to Excel</button>
+    <button id="pwBtn" class="btn quiet" hidden>Change password</button>
+    <button id="logoutBtn" class="btn quiet" hidden>Sign out</button>
+  </div>
+  <nav class="nav" id="nav" hidden>
+    <button data-tab="overview">Overview</button>
+    <button data-tab="kits">EEG sets &amp; parts</button>
+    <button data-tab="consumables">Consumables</button>
+    <button data-tab="actiwatches">Actiwatches</button>
+    <button data-tab="setusage">Set usage log</button>
+    <button data-tab="history">Change history</button>
+  </nav>
+</header>
+
+<main>
+  <section id="setupView" class="setup" hidden>
+    <h2>Almost there</h2>
+    <p>This page is not configured yet. Open <code>index.html</code> and fill in <code>supabaseUrl</code> and <code>supabaseAnonKey</code> in the <code>CONFIG</code> block at the top of the file.</p>
+  </section>
+
+  <section id="loginView" class="login" hidden>
+    <h2>Sign in</h2>
+    <p>Use the same personal account as for the lab room booking system.</p>
+    <form id="loginForm">
+      <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn primary" type="submit" id="loginBtn" style="width:100%">Sign in</button>
+      <p class="error" id="loginError" hidden></p>
+    </form>
+  </section>
+
+  <section id="appView" hidden>
+    <div id="view"></div>
+  </section>
+</main>
+
+<!-- generic form -->
+<div id="formModal" class="backdrop" hidden>
+  <form class="modal" id="form" novalidate>
+    <h3 id="fTitle"></h3>
+    <p class="sub" id="fSub"></p>
+    <div id="fExtraTop"></div>
+    <div class="grid2" id="fFields"></div>
+    <div id="fExtra"></div>
+    <p class="error" id="fError" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn quiet left" id="fDelete" hidden>Delete</button>
+      <button type="button" class="btn danger left" id="fDeleteConfirm" hidden>Yes, delete</button>
+      <button type="button" class="btn" id="fCancel">Close</button>
+      <button type="submit" class="btn primary" id="fSave">Save</button>
+    </div>
+  </form>
+</div>
+
+<!-- change password -->
+<div id="pwModal" class="backdrop" hidden>
+  <form class="modal" id="pwForm">
+    <h3>Change password</h3>
+    <p class="sub" id="pwSub"></p>
+    <div class="field"><label for="pw1">New password (at least 8 characters)</label><input id="pw1" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="field"><label for="pw2">Repeat new password</label><input id="pw2" type="password" autocomplete="new-password" minlength="8" required></div>
+    <p class="error" id="pwError" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn" id="pwCancel">Close</button>
+      <button type="submit" class="btn primary" id="pwSave">Save</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<datalist id="dlWorks"><option value="yes"><option value="no"><option value="charged"><option value="not checked"><option value="lent out"></datalist>
+<datalist id="dlSections"></datalist>
+<datalist id="dlStudies"></datalist>
+<datalist id="dlOrigins"></datalist>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PAGE = 1000;
+
+  // ---------- Supabase ----------
+  const configured = CONFIG.supabaseUrl && !CONFIG.supabaseUrl.includes("YOUR-") && CONFIG.supabaseAnonKey && !CONFIG.supabaseAnonKey.includes("YOUR-");
+  const client = window.__supabaseMock || (configured ? supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey) : null);
+  $("appTitle").textContent = CONFIG.appTitle; document.title = CONFIG.appTitle;
+  if (CONFIG.bookingUrl) $("bookingLink").href = CONFIG.bookingUrl;
+
+  // table key -> [table, order column, tie-break / primary key]
+  const T = {
+    kits:     ["inv_kits", "sort_order", "id"],
+    items:    ["inv_kit_items", "sort_order", "id"],
+    cons:     ["inv_consumables", "sort_order", "id"],
+    counts:   ["inv_stock_counts", "counted_on", "id"],
+    watches:  ["inv_actiwatches", "sort_order", "serial"],
+    docks:    ["inv_docking_stations", "serial", "id"],
+    usage:    ["inv_actiwatch_usage", "given_on", "id"],
+    tests:    ["inv_actiwatch_tests", "start_on", "id"],
+    charging: ["inv_actiwatch_charging", "charged_on", "id"],
+    setUsage: ["inv_set_usage", "used_on", "id"],
+  };
+  const db = Object.fromEntries(Object.keys(T).map(k => [k, []]));
+
+  const state = {
+    user: null, tab: "overview",
+    kitId: null, kitMode: "view",        // view | check | compare
+    actiTab: "devices", showRetired: false,
+    consLowOnly: false, countMode: false,
+    sort: {}, q: {}, setFilter: "", studyFilter: "", limit: 300,
+    audit: [],
+  };
+  try { const s = JSON.parse(localStorage.getItem("labinv.state") || "{}"); for (const k of ["tab", "kitId", "actiTab"]) if (s[k] != null) state[k] = s[k]; } catch (_) {}
+  function persist() { try { localStorage.setItem("labinv.state", JSON.stringify({ tab: state.tab, kitId: state.kitId, actiTab: state.actiTab })); } catch (_) {} }
+
+  // ---------- helpers ----------
+  const esc = (v) => v == null ? "" : String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (v) => v == null || v === "" ? null : Number(v);
+  function fmtNum(v) { if (v == null || v === "") return ""; const n = Number(v); return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100); }
+  const fmtD = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  function fmtDate(s) { if (!s) return ""; const [y, m, d] = s.slice(0, 10).split("-").map(Number); return fmtD.format(new Date(y, m - 1, d)); }
+  function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  const today = () => ymd(new Date());
+  function daysSince(s) { if (!s) return null; const [y, m, d] = s.slice(0, 10).split("-").map(Number); const t = new Date(); return Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(y, m - 1, d)) / 864e5); }
+  function ago(s) { const n = daysSince(s); if (n == null) return ""; if (n <= 0) return "today"; if (n === 1) return "yesterday"; if (n < 60) return n + " days ago"; if (n < 730) return Math.round(n / 30.4) + " months ago"; return Math.round(n / 365) + " years ago"; }
+  const isNo = (v) => v == null || /^\s*(no|nein|-|–|ok)?\s*$/i.test(String(v)) || /^no\b/i.test(String(v));
+  const isLent = (it) => /lent|ausgeliehen/i.test((it.qty_note || "") + " " + (it.works || ""));
+  let toastTimer;
+  function toast(msg, isError) { const t = $("toast"); t.textContent = msg; t.className = "toast" + (isError ? " err" : ""); t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, isError ? 6000 : 3000); }
+  function friendlyError(err) {
+    const m = (err && (err.message || String(err))) || "Unknown error";
+    if (err && err.code === "23505") return "This entry already exists (same date / serial number).";
+    if (err && err.code === "23514") return "Please fill in all required fields.";
+    if (err && err.code === "23503") return "This refers to something that does not exist (e.g. an unknown serial number).";
+    if (err && err.code === "42P01") return "The inventory tables are missing in the database. Run schema_inventory.sql in Supabase first.";
+    return m.replace(/^.*?exception:\s*/i, "");
+  }
+  function accountName(u) {
+    if (!u) return "";
+    const m = u.user_metadata || {};
+    if (m.full_name || m.display_name || m.name) return m.full_name || m.display_name || m.name;
+    return (u.email || "").split("@")[0].split(/[._-]+/).filter(Boolean).map(p => p[0].toUpperCase() + p.slice(1)).join(" ");
+  }
+  function myInitials() {
+    try { const s = localStorage.getItem("labinv.initials"); if (s) return s; } catch (_) {}
+    return accountName(state.user).split(/\s+/).filter(Boolean).map(p => p[0].toUpperCase()).join("").slice(0, 3);
+  }
+  function rememberInitials(v) { if (v) try { localStorage.setItem("labinv.initials", v.trim()); } catch (_) {} }
+  function show(view) {
+    for (const v of ["setupView", "loginView", "appView"]) $(v).hidden = v !== view;
+    for (const b of ["logoutBtn", "pwBtn", "whoami", "exportBtn", "nav"]) $(b).hidden = view !== "appView";
+    $("bookingLink").hidden = view !== "appView" || !CONFIG.bookingUrl;
+  }
+
+  // ---------- auth ----------
+  async function init() {
+    if (!client) { show("setupView"); return; }
+    const { data } = await client.auth.getSession();
+    try { $("email").value = localStorage.getItem("labbooking.email") || ""; } catch (_) {}
+    if (data && data.session) { state.user = data.session.user; await enterApp(); } else { show("loginView"); ($("email").value ? $("password") : $("email")).focus(); }
+    client.auth.onAuthStateChange((event) => { if (event === "SIGNED_OUT") show("loginView"); });
+  }
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("loginError").hidden = true; $("loginBtn").disabled = true;
+    const email = $("email").value.trim();
+    const { data, error } = await client.auth.signInWithPassword({ email, password: $("password").value });
+    $("loginBtn").disabled = false;
+    if (error) { $("loginError").textContent = /invalid/i.test(error.message) ? "Wrong email or password." : error.message; $("loginError").hidden = false; return; }
+    $("password").value = "";
+    try { localStorage.setItem("labbooking.email", email); } catch (_) {}
+    state.user = data && data.session ? data.session.user : (data && data.user) || null;
+    await enterApp();
+  });
+  $("logoutBtn").addEventListener("click", () => client.auth.signOut());
+  $("pwBtn").addEventListener("click", () => { $("pwSub").textContent = state.user ? state.user.email : ""; $("pw1").value = ""; $("pw2").value = ""; $("pwError").hidden = true; $("pwModal").hidden = false; $("pw1").focus(); });
+  $("pwCancel").addEventListener("click", () => $("pwModal").hidden = true);
+  $("pwForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("pw1").value !== $("pw2").value) { $("pwError").textContent = "The two passwords are not the same."; $("pwError").hidden = false; return; }
+    $("pwSave").disabled = true; $("pwError").hidden = true;
+    const { error } = await client.auth.updateUser({ password: $("pw1").value });
+    $("pwSave").disabled = false;
+    if (error) { $("pwError").textContent = error.message; $("pwError").hidden = false; return; }
+    $("pwModal").hidden = true; toast("Password changed.");
+  });
+
+  async function enterApp() {
+    show("appView");
+    $("whoami").textContent = state.user ? accountName(state.user) : "";
+    $("whoami").title = state.user ? state.user.email : "";
+    const h = location.hash.replace("#", ""); if (TABS.includes(h)) state.tab = h;
+    $("view").innerHTML = '<div class="empty">Loading the inventory…</div>';
+    try { await Promise.all(Object.keys(T).map(load)); render(); }
+    catch (err) { $("view").innerHTML = `<div class="empty">${esc(friendlyError(err))}</div>`; }
+  }
+
+  // ---------- data ----------
+  async function load(key) {
+    const [table, order, pk] = T[key];
+    let all = [], from = 0;
+    for (;;) {
+      const { data, error } = await client.from(table).select("*").order(order, { ascending: true, nullsFirst: true }).order(pk, { ascending: true }).range(from, from + PAGE - 1);
+      if (error) throw error;
+      all = all.concat(data); if (data.length < PAGE) break; from += PAGE;
+    }
+    db[key] = all;
+  }
+  async function loadAudit() {
+    const { data, error } = await client.from("inv_audit").select("*").order("at", { ascending: false }).limit(300);
+    if (error) throw error; state.audit = data;
+  }
+  async function write(promise, keys, msg) {
+    const { error } = await promise;
+    if (error) throw error;
+    await Promise.all([].concat(keys).map(load));
+    render(); if (msg) toast(msg);
+  }
+
+  // derived values
+  function latestCount(cid) {
+    let best = null;
+    for (const c of db.counts) if (c.consumable_id === cid && c.qty != null && (!best || c.counted_on > best.counted_on)) best = c;
+    return best;
+  }
+  function consStatus(c) {
+    const l = latestCount(c.id);
+    if (!l) return { cls: "grey", label: "never counted", low: false };
+    if (c.min_qty != null && Number(l.qty) < Number(c.min_qty)) return { cls: "low", label: "below minimum", low: true, l };
+    return { cls: "ok", label: "OK", low: false, l };
+  }
+  function watchStats(serial) {
+    const w = db.watches.find(x => x.serial === serial) || {};
+    let uses = 0, problems = Number(w.legacy_problems || 0), out = null, lastUse = null, lastCharge = null;
+    for (const u of db.usage) if (u.serial === serial) {
+      uses++; problems += Number(u.problems || 0);
+      if (!u.legacy && u.given_on && !u.returned_on) out = u;
+      if (u.given_on && (!lastUse || u.given_on > lastUse)) lastUse = u.given_on;
+    }
+    for (const t of db.tests) if (t.serial === serial) problems += Number(t.problems || 0);
+    for (const c of db.charging) if (c.serial === serial && (!lastCharge || c.charged_on > lastCharge)) lastCharge = c.charged_on;
+    return { uses, problems, out, lastUse, lastCharge };
+  }
+  const STATUS = { available: ["Available", "ok"], testing: ["Testing – not for participants", "info"], do_not_use: ["Do not use", "low"], defective: ["Defective", "low"], retired: ["No longer in use", "grey"] };
+  function statusPill(w) { const [l, c] = STATUS[w.status] || [w.status, "grey"]; return `<span class="pill ${c}">${esc(l)}</span>` + (w.use_first ? ' <span class="pill violet" title="New watch – use these first">use first</span>' : ""); }
+  function problemPill(p) { if (p >= 2) return `<span class="pill low" title="Records consistently badly">${fmtNum(p)}</span>`; if (p >= 0.5) return `<span class="pill warn" title="Recording consistency variable">${fmtNum(p)}</span>`; return `<span class="muted">${fmtNum(p)}</span>`; }
+  const activeWatch = (w) => w.status !== "retired" && w.status !== "defective";
+  const needsCharge = (w, s) => w.status === "available" && (!s.lastCharge || daysSince(s.lastCharge) > CONFIG.chargeEveryDays);
+  function kitIssues(kit) {
+    return db.items.filter(i => i.kit_id === kit.id && ((i.target != null && i.qty != null && Number(i.qty) < Number(i.target)) || isLent(i)));
+  }
+
+  // ---------- generic sortable table ----------
+  const tables = {};
+  function sortVal(c, r) { const v = c.sortVal ? c.sortVal(r) : c.val ? c.val(r) : r[c.key]; return v == null || v === "" ? null : v; }
+  function renderTable(id, cols, rows, opts = {}) {
+    const s = state.sort[id];
+    if (s) {
+      const c = cols.find(x => x.key === s.key);
+      if (c) rows = rows.slice().sort((a, b) => { const x = sortVal(c, a), y = sortVal(c, b); if (x === y) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "en", { numeric: true })) * s.dir; });
+    }
+    const total = rows.length;
+    if (opts.limit && rows.length > opts.limit) rows = rows.slice(0, opts.limit);
+    tables[id] = { rows, onRow: opts.onRow };
+    const head = cols.map(c => `<th data-sort="${c.key}" class="${c.num ? "num" : ""}">${esc(c.label)}${s && s.key === c.key ? (s.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
+    const body = rows.length ? rows.map((r, i) => `<tr data-i="${i}" class="${opts.onRow ? "click " : ""}${opts.rowClass ? opts.rowClass(r) : ""}">${cols.map(c => `<td class="${c.num ? "num " : ""}${c.cls ? c.cls(r) : ""}">${c.html ? c.html(r) : esc(c.val ? c.val(r) : r[c.key])}</td>`).join("")}</tr>`).join("")
+      : `<tr><td colspan="${cols.length}" class="empty">${esc(opts.empty || "Nothing here yet.")}</td></tr>`;
+    const more = total > rows.length ? `<div class="empty"><button class="btn" data-act="showAll">Show all ${total} rows</button></div>` : "";
+    return `<div class="tablewrap"><table class="tbl" data-table="${id}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+  }
+  document.addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort]");
+    if (th) { const id = th.closest("table").dataset.table; const k = th.dataset.sort; const s = state.sort[id]; state.sort[id] = s && s.key === k ? { key: k, dir: -s.dir } : { key: k, dir: 1 }; render(); return; }
+    const tr = e.target.closest("tr[data-i]");
+    if (tr && !e.target.closest("input,select,textarea,button,a")) { const t = tables[tr.closest("table").dataset.table]; if (t && t.onRow) t.onRow(t.rows[Number(tr.dataset.i)]); }
+  });
+
+  // ---------- generic form modal ----------
+  let formCtx = null;
+  function fieldHtml(f, v) {
+    const id = "f_" + f.key, req = f.required ? " *" : "", cls = f.full || f.type === "textarea" ? "field full" : "field";
+    const val = v == null ? "" : v;
+    if (f.type === "check") return `<div class="${cls}" style="justify-content:flex-end"><label class="check" style="margin:6px 0"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${esc(f.label)}</label></div>`;
+    let inp;
+    if (f.type === "textarea") inp = `<textarea id="${id}" maxlength="2000">${esc(val)}</textarea>`;
+    else if (f.type === "select") inp = `<select id="${id}">${f.options.map(o => { const [ov, ol] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(ov)}" ${String(ov) === String(val) ? "selected" : ""}>${esc(ol)}</option>`; }).join("")}</select>`;
+    else inp = `<input id="${id}" type="${f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}" ${f.type === "number" ? 'step="any"' : ""} value="${esc(val)}" ${f.list ? `list="${f.list}"` : ""} ${f.readonly ? "readonly" : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""}>`;
+    return `<div class="${cls}"><label for="${id}">${esc(f.label)}${req}</label>${inp}${f.help ? `<span class="note">${esc(f.help)}</span>` : ""}</div>`;
+  }
+  function openForm({ title, sub = "", fields, values = {}, onSave, onDelete, extra = "", extraTop = "", wide = false, saveLabel = "Save" }) {
+    formCtx = { fields, onSave, onDelete };
+    $("fTitle").textContent = title; $("fSub").textContent = sub; $("fSub").hidden = !sub;
+    $("fFields").innerHTML = fields.map(f => fieldHtml(f, values[f.key] !== undefined ? values[f.key] : f.default)).join("");
+    $("fExtra").innerHTML = extra; $("fExtraTop").innerHTML = extraTop;
+    $("fError").hidden = true; $("fDelete").hidden = !onDelete; $("fDeleteConfirm").hidden = true;
+    $("fSave").textContent = saveLabel; $("fSave").hidden = !onSave;
+    $("form").classList.toggle("wide", wide);
+    $("formModal").hidden = false;
+    const first = $("fFields").querySelector("input:not([readonly]),select,textarea"); if (first && !("ontouchstart" in window)) first.focus();
+  }
+  function closeForm() { $("formModal").hidden = true; formCtx = null; }
+  function formValues() {
+    const out = {};
+    for (const f of formCtx.fields) {
+      const el = $("f_" + f.key); if (!el) continue;
+      if (f.type === "check") out[f.key] = el.checked;
+      else if (f.type === "number") out[f.key] = el.value === "" ? null : Number(el.value);
+      else if (f.type === "select" && f.numeric) out[f.key] = el.value === "" ? null : Number(el.value);
+      else if (f.type === "select" && f.bool) out[f.key] = el.value === "" ? null : el.value === "true";
+      else out[f.key] = el.value.trim() === "" ? null : el.value.trim();
+    }
+    return out;
+  }
+  function formError(msg) { $("fError").textContent = msg; $("fError").hidden = false; }
+  $("fCancel").addEventListener("click", closeForm);
+  $("formModal").addEventListener("mousedown", (e) => { if (e.target === $("formModal")) closeForm(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("formModal").hidden) closeForm(); if (!$("pwModal").hidden) $("pwModal").hidden = true; } });
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!formCtx || !formCtx.onSave) return;
+    const v = formValues();
+    const missing = formCtx.fields.filter(f => f.required && (v[f.key] == null || v[f.key] === ""));
+    if (missing.length) { formError("Please fill in: " + missing.map(f => f.label).join(", ") + "."); return; }
+    $("fSave").disabled = true;
+    try { await formCtx.onSave(v); closeForm(); }
+    catch (err) { formError(friendlyError(err)); }
+    finally { $("fSave").disabled = false; }
+  });
+  $("fDelete").addEventListener("click", () => { $("fDelete").hidden = true; $("fDeleteConfirm").hidden = false; });
+  $("fDeleteConfirm").addEventListener("click", async () => {
+    $("fDeleteConfirm").disabled = true;
+    try { await formCtx.onDelete(); closeForm(); } catch (err) { formError(friendlyError(err)); }
+    finally { $("fDeleteConfirm").disabled = false; }
+  });
+
+  // generic save / delete for one table
+  async function saveRow(key, values, pkVal) {
+    const [table, , pk] = T[key];
+    const q = pkVal == null ? client.from(table).insert(values) : client.from(table).update(values).eq(pk, pkVal);
+    await write(q, key, pkVal == null ? "Added." : "Saved.");
+  }
+  async function deleteRow(key, pkVal, also = []) {
+    const [table, , pk] = T[key];
+    await write(client.from(table).delete().eq(pk, pkVal), [key, ...also], "Deleted.");
+  }
+
+  // ---------- field definitions ----------
+  const yesNo = [["", "–"], ["yes", "yes"], ["no", "no"]];
+  const problemsHelp = "0 = no problem, 0.5 = recording stopped or other problem, 1 = no data recorded";
+  const F = {
+    kit: [
+      { key: "name", label: "Name", required: true },
+      { key: "kind", label: "Type", type: "select", options: [["eeg_set", "EEG set"], ["teaching_set", "Teaching set"], ["storage", "Storage / box"]] },
+      { key: "location", label: "Location / with whom" },
+      { key: "pc_shortcut", label: "Serial shortcut on PC" },
+      { key: "amp_master", label: "Amplifier master" },
+      { key: "amp_slave", label: "Amplifier slave" },
+      { key: "amp_old_master", label: "Old master" },
+      { key: "sort_order", label: "Position in list", type: "number" },
+      { key: "notes", label: "Notes", type: "textarea" },
+      { key: "archived", label: "Archived (hide from the list)", type: "check" },
+    ],
+    item: [
+      { key: "name", label: "Item", required: true, full: true },
+      { key: "section", label: "Section", list: "dlSections" },
+      { key: "sort_order", label: "Position", type: "number" },
+      { key: "target", label: "Target / minimum", type: "number" },
+      { key: "qty", label: "Quantity present", type: "number" },
+      { key: "qty_note", label: "Quantity note", placeholder: "e.g. lent to …", full: true },
+      { key: "clean", label: "Clean", type: "select", options: yesNo },
+      { key: "works", label: "Works", list: "dlWorks" },
+      { key: "damage", label: "Damaged", placeholder: "no / describe", full: true },
+      { key: "fixing", label: "Fixing / repair", full: true },
+      { key: "comment", label: "Comment", type: "textarea" },
+      { key: "last_checked", label: "Last checked", type: "date" },
+      { key: "checked_by", label: "Checked by (initials)" },
+    ],
+    cons: [
+      { key: "name", label: "Item", required: true, full: true },
+      { key: "unit", label: "Unit", placeholder: "pcs, packs, tubes…" },
+      { key: "min_qty", label: "Minimum", type: "number" },
+      { key: "supplier", label: "Where to buy / whom to tell", full: true },
+      { key: "note", label: "Note", type: "textarea" },
+      { key: "sort_order", label: "Position in list", type: "number" },
+      { key: "archived", label: "Archived (no longer stocked)", type: "check" },
+    ],
+    count: [
+      { key: "counted_on", label: "Date", type: "date", required: true },
+      { key: "qty", label: "Quantity", type: "number" },
+      { key: "counted_by", label: "Counted by (initials)" },
+      { key: "note", label: "Note" },
+    ],
+    watch: [
+      { key: "serial", label: "Serial number", required: true },
+      { key: "origin", label: "Owner / origin", list: "dlOrigins" },
+      { key: "status", label: "Status", type: "select", options: Object.entries(STATUS).map(([k, v]) => [k, v[0]]) },
+      { key: "use_first", label: "New watch – use first", type: "check" },
+      { key: "legacy_problems", label: "Problems carried over from old overview", type: "number" },
+      { key: "sort_order", label: "Position in list", type: "number" },
+      { key: "notes", label: "Notes", type: "textarea" },
+    ],
+    usage: [
+      { key: "serial", label: "Actiwatch", type: "select", required: true, options: () => watchOptions(true) },
+      { key: "participant", label: "Participant (ORSEE no.)" },
+      { key: "given_on", label: "Given to participant", type: "date" },
+      { key: "rec_start", label: "Recording start", type: "date" },
+      { key: "rec_end", label: "Recording end", type: "date" },
+      { key: "returned_on", label: "Returned by participant", type: "date" },
+      { key: "problems", label: "Problems", type: "number", help: problemsHelp },
+      { key: "legacy", label: "From the old (2022) overview", type: "check" },
+      { key: "problem_desc", label: "Description of problems (technical only)", type: "textarea" },
+      { key: "remarks", label: "Remarks", type: "textarea" },
+    ],
+    test: [
+      { key: "serial", label: "Actiwatch", type: "select", required: true, options: () => watchOptions(true) },
+      { key: "tester", label: "Tested by (initials)" },
+      { key: "start_on", label: "Recording start", type: "date" },
+      { key: "end_on", label: "Recording end", type: "date" },
+      { key: "problems", label: "Problems", type: "number", help: problemsHelp, full: true },
+      { key: "problem_desc", label: "Description", type: "textarea" },
+    ],
+    charge: [
+      { key: "serial", label: "Actiwatch", type: "select", required: true, options: () => watchOptions(true) },
+      { key: "charged_on", label: "Charged on", type: "date", required: true },
+      { key: "initials", label: "Initials" },
+    ],
+    dock: [
+      { key: "serial", label: "Serial number", required: true },
+      { key: "generation", label: "Old / new", type: "select", options: ["", "Old", "New"] },
+      { key: "assigned_to", label: "Where / which set", placeholder: "Storage, EEG set 1, Spare set…", full: true },
+      { key: "notes", label: "Notes", type: "textarea" },
+    ],
+    setUse: [
+      { key: "used_on", label: "Date", type: "date", required: true },
+      { key: "set_no", label: "Set no.", type: "select", options: ["", "1", "2", "3", "4"], help: "Other values (e.g. “2 (1)”) are kept when editing" },
+      { key: "participant", label: "Participant (VP)" },
+      { key: "study", label: "Study / context", list: "dlStudies" },
+      { key: "tech_issue", label: "Technical issue", type: "select", numeric: true, options: [["", "–"], ["0", "no"], ["1", "yes"]] },
+      { key: "sleep_night", label: "Sleep night", type: "select", bool: true, options: [["", "–"], ["true", "yes"], ["false", "no"]] },
+      { key: "issue_desc", label: "Description of issues during the recording", type: "textarea" },
+      { key: "replaced_parts", label: "Replaced parts", full: true },
+      { key: "remarks", label: "Remarks", type: "textarea" },
+    ],
+  };
+  function resolve(fields, values) {
+    return fields.map(f => {
+      const g = Object.assign({}, f);
+      if (typeof g.options === "function") g.options = g.options();
+      if (g.key === "set_no" && values && values.set_no && !g.options.includes(values.set_no)) g.options = g.options.concat([values.set_no]);
+      return g;
+    });
+  }
+  function watchOptions(all) {
+    return [["", "–"]].concat(db.watches.filter(w => all || activeWatch(w)).map(w => [w.serial, w.serial + (w.origin ? " · " + w.origin : "") + (w.status !== "available" ? " (" + STATUS[w.status][0].toLowerCase() + ")" : "")]));
+  }
+  function fillDatalists() {
+    const opt = (arr) => [...new Set(arr.filter(Boolean))].sort().map(v => `<option value="${esc(v)}">`).join("");
+    $("dlSections").innerHTML = opt(db.items.map(i => i.section));
+    $("dlStudies").innerHTML = opt(db.setUsage.map(i => i.study));
+    $("dlOrigins").innerHTML = opt(db.watches.map(i => i.origin));
+  }
+
+  // ---------- routing ----------
+  const TABS = ["overview", "kits", "consumables", "actiwatches", "setusage", "history"];
+  $("nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) go(b.dataset.tab); });
+  function go(tab, opts = {}) {
+    if (state.kitMode === "check" && tab !== "kits" && !confirmLeave()) return;
+    if (state.countMode && tab !== "consumables" && !confirmLeave()) return;
+    state.kitMode = state.kitMode === "check" ? "view" : state.kitMode; state.countMode = false;
+    Object.assign(state, opts); state.tab = tab; persist();
+    try { history.replaceState(null, "", "#" + tab); } catch (_) {}
+    render(); window.scrollTo(0, 0);
+  }
+  function confirmLeave() { return window.confirm("You have an unsaved check. Leave without saving?"); }
+  window.addEventListener("beforeunload", (e) => { if (state.kitMode === "check" || state.countMode) { e.preventDefault(); e.returnValue = ""; } });
+
+  function render() {
+    for (const b of $("nav").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === state.tab);
+    fillDatalists();
+    const v = $("view");
+    if (state.tab === "overview") v.innerHTML = viewOverview();
+    else if (state.tab === "kits") v.innerHTML = viewKits();
+    else if (state.tab === "consumables") v.innerHTML = viewConsumables();
+    else if (state.tab === "actiwatches") v.innerHTML = viewActiwatches();
+    else if (state.tab === "setusage") v.innerHTML = viewSetUsage();
+    else if (state.tab === "history") v.innerHTML = viewHistory();
+    const sb = v.querySelector("input[type=search]");
+    if (sb && sb.dataset.focus === "1") { sb.focus(); sb.setSelectionRange(sb.value.length, sb.value.length); }
+  }
+
+  // ============================================================
+  // OVERVIEW
+  // ============================================================
+  function viewOverview() {
+    const lowCons = db.cons.filter(c => !c.archived && consStatus(c).low);
+    const kits = db.kits.filter(k => !k.archived);
+    const kitProblems = [];
+    for (const k of kits.filter(k => k.kind !== "storage")) for (const i of kitIssues(k)) kitProblems.push({ k, i });
+    const stats = db.watches.map(w => ({ w, s: watchStats(w.serial) }));
+    const out = stats.filter(x => x.s.out);
+    const charge = stats.filter(x => needsCharge(x.w, x.s));
+    const lastCount = db.counts.reduce((m, c) => c.counted_on > m ? c.counted_on : m, "");
+    const tile = (n, t, tab, opts, alert) => `<div class="tile ${alert ? (n ? "alert" : "good") : ""}" data-go="${tab}" data-opts='${esc(JSON.stringify(opts || {}))}'><div class="n">${n}</div><div class="t">${esc(t)}</div></div>`;
+    let h = `<div class="tiles">
+      ${tile(lowCons.length, "consumables below minimum", "consumables", { consLowOnly: true }, true)}
+      ${tile(kitProblems.length, "EEG set items missing / lent out", "kits", { kitMode: "view" }, true)}
+      ${tile(charge.length, `Actiwatches to charge (> ${CONFIG.chargeEveryDays} days)`, "actiwatches", { actiTab: "devices" }, true)}
+      ${tile(out.length, "Actiwatches out with participants", "actiwatches", { actiTab: "devices" })}
+      ${tile(lastCount ? ago(lastCount) : "–", "last stock count", "consumables", {})}
+    </div><div class="cards">`;
+
+    h += card("Consumables below minimum", lowCons.length, lowCons.length ? `<table class="tbl">${lowCons.map(c => { const s = consStatus(c); return `<tr class="click" data-go="consumables" data-cons="${c.id}"><td>${esc(c.name)}</td><td class="num bad">${fmtNum(s.l.qty)} / ${fmtNum(c.min_qty)} ${esc(c.unit || "")}</td><td class="muted">${esc(c.supplier || "")}</td></tr>`; }).join("")}</table>` : `<div class="ok">Everything is above the minimum.</div>`);
+
+    h += card("EEG sets: missing or lent out", kitProblems.length, kitProblems.length ? `<table class="tbl">${kitProblems.map(({ k, i }) => `<tr class="click" data-go="kits" data-kit="${k.id}"><td class="muted" style="white-space:nowrap">${esc(k.name)}</td><td>${esc(i.name)}${i.qty_note ? ` <span class="muted">– ${esc(i.qty_note)}</span>` : ""}</td><td class="num ${Number(i.qty) < Number(i.target) ? "bad" : ""}">${fmtNum(i.qty)} / ${fmtNum(i.target)}</td></tr>`).join("")}</table>` : `<div class="ok">All sets are complete.</div>`);
+
+    h += card("Actiwatches to charge", charge.length, charge.length ? `<table class="tbl">${charge.sort((a, b) => (a.s.lastCharge || "").localeCompare(b.s.lastCharge || "")).map(({ w, s }) => `<tr class="click" data-watch="${esc(w.serial)}"><td>${esc(w.serial)}</td><td class="muted">${esc(w.origin || "")}</td><td>${s.lastCharge ? "last charged " + ago(s.lastCharge) : "never charged"}</td></tr>`).join("")}</table><div style="padding:10px 14px"><button class="btn small" data-act="bulkCharge">Log charging…</button></div>` : `<div class="ok">All watches were charged recently.</div>`);
+
+    h += card("Actiwatches out with participants", out.length, out.length ? `<table class="tbl">${out.map(({ w, s }) => `<tr class="click" data-return="${s.out.id}"><td>${esc(w.serial)}</td><td>${esc(s.out.participant || "")}</td><td class="muted">since ${fmtDate(s.out.given_on)}</td><td><button class="btn small">Returned…</button></td></tr>`).join("")}</table>` : `<div class="ok">No watch is out at the moment.</div>`);
+
+    h += card("Last checks", "", `<table class="tbl">${kits.map(k => { const late = !k.last_checked || daysSince(k.last_checked) > CONFIG.checkEveryDays; return `<tr class="click" data-go="kits" data-kit="${k.id}"><td>${esc(k.name)}</td><td class="muted">${esc(k.location || "")}</td><td class="${late && k.kind !== "storage" ? "bad" : ""}">${k.last_checked ? fmtDate(k.last_checked) + (k.checked_by ? " · " + esc(k.checked_by) : "") : "never"}</td></tr>`; }).join("")}</table>`);
+    h += `</div>`;
+    return h;
+  }
+  function card(title, count, body) { return `<div class="card"><h3>${esc(title)} <span class="cnt">${count === "" ? "" : count}</span></h3><div class="scroll">${body}</div></div>`; }
+  document.addEventListener("click", (e) => {
+    if (!$("appView") || $("appView").hidden) return;
+    const r = e.target.closest("[data-return]"); if (r) { openReturn(Number(r.dataset.return)); return; }
+    const w = e.target.closest("[data-watch]"); if (w && !e.target.closest("button")) { openWatch(w.dataset.watch); return; }
+    const g = e.target.closest("[data-go]");
+    if (g) {
+      const opts = g.dataset.opts ? JSON.parse(g.dataset.opts) : {};
+      if (g.dataset.kit) { opts.kitId = Number(g.dataset.kit); opts.kitMode = "view"; }
+      go(g.dataset.go, opts);
+      if (g.dataset.cons) openCons(db.cons.find(c => c.id === Number(g.dataset.cons)));
+      return;
+    }
+    const a = e.target.closest("[data-act]"); if (a) act(a.dataset.act, a);
+  });
+
+  // ============================================================
+  // EEG SETS & PARTS
+  // ============================================================
+  function viewKits() {
+    const kits = db.kits.filter(k => !k.archived);
+    if (!kits.find(k => k.id === state.kitId) && state.kitMode !== "compare") state.kitId = kits.length ? kits[0].id : null;
+    const group = (kind, label) => {
+      const ks = kits.filter(k => k.kind === kind); if (!ks.length) return "";
+      return `<span class="lbl">${label}</span>` + ks.map(k => `<button class="chip ${state.kitMode !== "compare" && k.id === state.kitId ? "active" : ""}" data-kitchip="${k.id}">${esc(k.name)}${kind !== "storage" && kitIssues(k).length ? '<span class="dot" title="items missing or lent out"></span>' : ""}</button>`).join("");
+    };
+    let h = `<div class="toolbar"><div class="chips">${group("eeg_set", "Sets")}${group("teaching_set", "Teaching")}${group("storage", "Storage")}
+      <span class="lbl"></span><button class="chip ${state.kitMode === "compare" ? "active" : ""}" data-kitchip="compare">Compare sets</button></div>
+      <div class="spacer"></div><button class="btn small quiet" data-act="addKit">+ New set / box</button></div>`;
+    if (state.kitMode === "compare") return h + viewCompare();
+    const kit = kits.find(k => k.id === state.kitId);
+    if (!kit) return h + `<div class="panel empty">No sets yet.</div>`;
+    const items = db.items.filter(i => i.kit_id === kit.id).sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
+    const isStorage = kit.kind === "storage";
+    const meta = [
+      kit.location ? `Location: <b>${esc(kit.location)}</b>` : "",
+      `Last checked: <b>${kit.last_checked ? fmtDate(kit.last_checked) : "never"}</b>${kit.checked_by ? " by " + esc(kit.checked_by) : ""}`,
+      kit.amp_master ? `Amplifier master: <b>${esc(kit.amp_master)}</b>` : "",
+      kit.amp_slave ? `Slave: <b>${esc(kit.amp_slave)}</b>` : "",
+      kit.amp_old_master ? `Old master: <b>${esc(kit.amp_old_master)}</b>` : "",
+      kit.pc_shortcut ? `PC shortcut: <b>${esc(kit.pc_shortcut)}</b>` : "",
+    ].filter(Boolean).map(x => `<span>${x}</span>`).join("");
+    h += `<div class="panel"><div class="kithead"><div style="flex:1;min-width:240px"><h2>${esc(kit.name)}</h2><div class="meta">${meta}</div>${kit.notes ? `<div class="note" style="margin-top:6px">${esc(kit.notes)}</div>` : ""}</div>
+      <div class="chips">${state.kitMode === "check"
+        ? `<button class="btn" data-act="cancelCheck">Cancel</button><button class="btn primary" data-act="saveCheck">Save check</button>`
+        : `<button class="btn" data-act="editKit">Edit details</button><button class="btn" data-act="addItem">+ Item</button><button class="btn primary" data-act="startCheck">Start a check</button>`}</div></div>`;
+    if (state.kitMode === "check") {
+      h += `<div class="banner" style="margin:12px 16px 0"><span>Go through the ${esc(kit.kind === "storage" ? "box" : "set")} and correct what differs. Changed fields turn blue. <b>Save check</b> stamps every item as checked today.</span>
+        <div class="field"><label for="checkBy">Checked by (initials)</label><input id="checkBy" value="${esc(myInitials())}" size="6"></div>
+        <div class="field"><label for="checkDate">Date</label><input id="checkDate" type="date" value="${today()}"></div></div>`;
+      h += checkTable(items, isStorage);
+    } else {
+      const cols = isStorage ? [
+        { key: "name", label: "Item", html: r => esc(r.name) },
+        { key: "qty", label: "Qty", num: true, html: r => fmtNum(r.qty) + (r.qty_note ? ` <span class="muted">${esc(r.qty_note)}</span>` : "") },
+        { key: "comment", label: "Comment", cls: () => "muted" },
+        { key: "last_checked", label: "Last checked", val: r => fmtDate(r.last_checked), sortVal: r => r.last_checked },
+        { key: "checked_by", label: "By" },
+      ] : [
+        { key: "name", label: "Item", html: r => esc(r.name) + (r.comment ? `<div class="note">${esc(r.comment)}</div>` : "") },
+        { key: "target", label: "Target", num: true, val: r => fmtNum(r.target) },
+        { key: "qty", label: "Qty", num: true, cls: r => r.target != null && r.qty != null && Number(r.qty) < Number(r.target) ? "bad" : "", html: r => fmtNum(r.qty) + (r.qty_note ? `<div class="note">${esc(r.qty_note)}</div>` : "") },
+        { key: "clean", label: "Clean" },
+        { key: "damage", label: "Damaged", cls: r => isNo(r.damage) ? "muted" : "" },
+        { key: "fixing", label: "Fixing" },
+        { key: "works", label: "Works", cls: r => /not|lent|no\b/i.test(r.works || "") ? "muted" : "" },
+      ];
+      h += sectioned(items, cols, "kit" + kit.id, (r) => openItem(r, kit));
+    }
+    return h + `</div>`;
+  }
+  // a table with section header rows (sorting turns sections off)
+  function sectioned(items, cols, id, onRow) {
+    if (state.sort[id]) return renderTable(id, cols, items, { onRow, rowClass: itemRowClass });
+    const html = renderTable(id, cols, items, { onRow, rowClass: itemRowClass });
+    // insert section rows before the first item of every section
+    let last = undefined, i = 0;
+    return html.replace(/<tr data-i="(\d+)"/g, (m, n) => {
+      const it = items[Number(n)]; let pre = "";
+      if (it && it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="${cols.length}">${esc(it.section)}</td></tr>`; }
+      i++; return pre + m;
+    });
+  }
+  function itemRowClass(r) { if (r.target != null && r.qty != null && Number(r.qty) < Number(r.target)) return "low"; if (isLent(r)) return "warn"; return ""; }
+
+  function checkTable(items, isStorage) {
+    let last;
+    const rows = items.map(it => {
+      let pre = "";
+      if (it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="8">${esc(it.section)}</td></tr>`; }
+      const inp = (k, cls = "", type = "text") => `<input data-ck="${it.id}" data-k="${k}" class="${cls}" type="${type}" ${type === "number" ? 'step="any"' : ""} value="${esc(it[k] == null ? "" : it[k])}" data-orig="${esc(it[k] == null ? "" : it[k])}" ${k === "works" ? 'list="dlWorks"' : ""}>`;
+      const sel = (k) => `<select data-ck="${it.id}" data-k="${k}" data-orig="${esc(it[k] || "")}">${["", "yes", "no"].concat(it[k] && !["", "yes", "no"].includes(it[k]) ? [it[k]] : []).map(o => `<option value="${esc(o)}" ${o === (it[k] || "") ? "selected" : ""}>${o || "–"}</option>`).join("")}</select>`;
+      if (isStorage) return pre + `<tr><td>${esc(it.name)}</td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td colspan="5">${inp("comment")}</td></tr>`;
+      return pre + `<tr><td>${esc(it.name)}<div class="note">target ${fmtNum(it.target)}</div></td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td>${sel("clean")}</td><td>${inp("damage")}</td><td>${inp("fixing")}</td><td>${inp("works")}</td><td>${inp("comment")}</td></tr>`;
+    }).join("");
+    const head = isStorage ? ["Item", "Qty", "Quantity note", "Comment"] : ["Item", "Qty", "Quantity note", "Clean", "Damaged", "Fixing", "Works", "Comment"];
+    return `<div class="tablewrap"><table class="tbl"><thead><tr>${head.map((x, i) => `<th class="nosort ${i === 1 ? "num" : ""}" ${isStorage && i === 3 ? 'colspan="5"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.ck) el.classList.toggle("changed", el.value !== el.dataset.orig);
+    if (el.dataset && el.dataset.cnt) el.classList.toggle("changed", el.value !== el.dataset.orig);
+    if (el.dataset && el.dataset.search) { state.q[el.dataset.search] = el.value; const pos = el.selectionStart; render(); const n = document.querySelector(`[data-search="${el.dataset.search}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
+  });
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.ck) el.classList.toggle("changed", el.value !== el.dataset.orig);
+    if (el.dataset && el.dataset.filter) { state[el.dataset.filter] = el.type === "checkbox" ? el.checked : el.value; render(); }
+  });
+  document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && !confirmLeave()) return; const v = c.dataset.kitchip; if (v === "compare") state.kitMode = "compare"; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
+
+  async function saveCheck() {
+    const kit = db.kits.find(k => k.id === state.kitId);
+    const by = ($("checkBy").value || "").trim(), date = $("checkDate").value || today();
+    if (!by) { toast("Please enter your initials.", true); $("checkBy").focus(); return; }
+    rememberInitials(by);
+    const items = db.items.filter(i => i.kit_id === kit.id);
+    const rows = items.map(it => {
+      const r = { id: it.id, kit_id: it.kit_id, name: it.name, last_checked: date, checked_by: by };
+      for (const el of document.querySelectorAll(`[data-ck="${it.id}"]`)) {
+        const k = el.dataset.k, v = el.value.trim();
+        r[k] = k === "qty" ? (v === "" ? null : Number(v)) : (v === "" ? null : v);
+      }
+      return r;
+    });
+    const btns = document.querySelectorAll('[data-act="saveCheck"]'); btns.forEach(b => b.disabled = true);
+    try {
+      const { error } = await client.from("inv_kit_items").upsert(rows, { onConflict: "id" });
+      if (error) throw error;
+      const r2 = await client.from("inv_kits").update({ last_checked: date, checked_by: by }).eq("id", kit.id);
+      if (r2.error) throw r2.error;
+      state.kitMode = "view";
+      await Promise.all([load("items"), load("kits")]); render(); toast("Check saved for " + kit.name + ".");
+    } catch (err) { toast(friendlyError(err), true); btns.forEach(b => b.disabled = false); }
+  }
+
+  function viewCompare() {
+    const sets = db.kits.filter(k => !k.archived && k.kind !== "storage");
+    const kinds = [["eeg_set", "EEG sets"], ["teaching_set", "Teaching sets"]];
+    let h = "";
+    for (const [kind, label] of kinds) {
+      const ks = sets.filter(k => k.kind === kind); if (!ks.length) continue;
+      const names = []; const seen = new Set();
+      for (const k of ks) for (const i of db.items.filter(x => x.kit_id === k.id).sort((a, b) => a.sort_order - b.sort_order)) { const n = i.name.trim(); if (!seen.has(n)) { seen.add(n); names.push({ n, section: i.section }); } }
+      const cell = (k, n) => { const i = db.items.find(x => x.kit_id === k.id && x.name.trim() === n); if (!i) return `<td class="num muted">–</td>`; const low = i.target != null && i.qty != null && Number(i.qty) < Number(i.target); return `<td class="num ${low ? "bad" : ""}" title="${esc(i.qty_note || "")}">${fmtNum(i.qty)}<span class="muted"> / ${fmtNum(i.target)}</span>${isLent(i) ? " ⚑" : ""}</td>`; };
+      const tot = (n, f) => ks.reduce((s, k) => { const i = db.items.find(x => x.kit_id === k.id && x.name.trim() === n); return s + (i && i[f] != null ? Number(i[f]) : 0); }, 0);
+      let last;
+      const rows = names.map(({ n, section }) => {
+        let pre = ""; if (section !== last) { last = section; if (section) pre = `<tr class="section"><td colspan="${ks.length + 4}">${esc(section)}</td></tr>`; }
+        const t = tot(n, "target"), q = tot(n, "qty"), d = Math.round((q - t) * 100) / 100;
+        return pre + `<tr><td>${esc(n)}</td>${ks.map(k => cell(k, n)).join("")}<td class="num">${fmtNum(t)}</td><td class="num">${fmtNum(q)}</td><td class="num ${d < 0 ? "bad" : "muted"}">${d > 0 ? "+" : ""}${fmtNum(d)}</td></tr>`;
+      }).join("");
+      h += `<div class="panel" style="margin-bottom:14px"><div class="kithead"><h2>${label}: present / target</h2><span class="hint">⚑ = lent out · red = below target</span></div><div class="tablewrap"><table class="tbl"><thead><tr><th class="nosort">Item</th>${ks.map(k => `<th class="nosort num">${esc(k.name)}</th>`).join("")}<th class="nosort num">Target total</th><th class="nosort num">Present total</th><th class="nosort num">Difference</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    }
+    return h;
+  }
+
+  function openItem(it, kit) {
+    openForm({ title: it ? it.name : "New item", sub: kit.name + (it && it.updated_by ? ` · last changed ${ago(it.updated_at.slice(0, 10))} by ${it.updated_by}` : ""), fields: F.item, values: it || { sort_order: nextOrder(kit.id), section: lastSection(kit.id) },
+      onSave: (v) => saveRow("items", Object.assign(v, { kit_id: kit.id }), it ? it.id : null),
+      onDelete: it ? () => deleteRow("items", it.id) : null });
+  }
+  const nextOrder = (kid) => db.items.filter(i => i.kit_id === kid).reduce((m, i) => Math.max(m, i.sort_order || 0), 0) + 1;
+  const lastSection = (kid) => { const its = db.items.filter(i => i.kit_id === kid).sort((a, b) => b.sort_order - a.sort_order); return its.length ? its[0].section : null; };
+  function openKit(kit) {
+    openForm({ title: kit ? "Edit " + kit.name : "New set / box", fields: F.kit, values: kit || { kind: "eeg_set", sort_order: db.kits.reduce((m, k) => Math.max(m, k.sort_order), 0) + 1 },
+      extra: kit ? "" : (() => { const src = db.kits.filter(k => !k.archived); return `<div class="field"><label for="copyFrom">Copy the item list from (optional)</label><select id="copyFrom"><option value="">– start empty –</option>${src.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join("")}</select><span class="note">Items are copied with their targets; quantities start empty.</span></div>`; })(),
+      onSave: async (v) => {
+        if (kit) return saveRow("kits", v, kit.id);
+        const copy = Number(($("copyFrom") || {}).value || 0);
+        const { data, error } = await client.from("inv_kits").insert(v).select().single();
+        if (error) throw error;
+        if (copy) {
+          const rows = db.items.filter(i => i.kit_id === copy).map(i => ({ kit_id: data.id, section: i.section, name: i.name, target: i.target, sort_order: i.sort_order }));
+          if (rows.length) { const r = await client.from("inv_kit_items").insert(rows); if (r.error) throw r.error; }
+        }
+        state.kitId = data.id; state.kitMode = "view"; persist();
+        await Promise.all([load("kits"), load("items")]); render(); toast("Created.");
+      },
+      onDelete: kit ? () => { state.kitId = null; return deleteRow("kits", kit.id, ["items"]); } : null });
+    if (kit) { $("fDelete").textContent = "Delete set and all its items"; } else $("fDelete").textContent = "Delete";
+  }
+
+  // ============================================================
+  // CONSUMABLES
+  // ============================================================
+  function viewConsumables() {
+    const all = db.cons.filter(c => !c.archived);
+    const q = (state.q.cons || "").toLowerCase();
+    let rows = all.filter(c => !q || (c.name + " " + (c.supplier || "") + " " + (c.note || "")).toLowerCase().includes(q));
+    if (state.consLowOnly && !state.countMode) rows = rows.filter(c => consStatus(c).low);
+    const lastCount = db.counts.reduce((m, c) => c.counted_on > m ? c.counted_on : m, "");
+    let h = `<div class="toolbar"><h2>Consumables</h2><span class="hint">${lastCount ? "last stock count " + fmtDate(lastCount) : ""}</span><div class="spacer"></div>`;
+    if (state.countMode) {
+      h += `<button class="btn" data-act="cancelCount">Cancel</button><button class="btn primary" data-act="saveCount">Save stock count</button></div>
+        <div class="banner"><span>Enter what is on the shelf now. Fields are pre-filled with the last count — change only what differs. Empty fields are skipped.</span>
+        <div class="field"><label for="countBy">Counted by</label><input id="countBy" value="${esc(myInitials())}" size="6"></div>
+        <div class="field"><label for="countDate">Date</label><input id="countDate" type="date" value="${today()}"></div></div>`;
+      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr><th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Note</th></tr></thead><tbody>${rows.map(c => { const l = latestCount(c.id); const v = l ? fmtNum(l.qty) : ""; return `<tr><td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${v}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional"></td></tr>`; }).join("")}</tbody></table></div></div>`;
+      return h;
+    }
+    h += `<label class="check"><input type="checkbox" data-filter="consLowOnly" ${state.consLowOnly ? "checked" : ""}> Only below minimum</label>
+      <input type="search" placeholder="Search…" data-search="cons" value="${esc(state.q.cons || "")}">
+      <button class="btn" data-act="addCons">+ Item</button><button class="btn primary" data-act="startCount">New stock count</button></div>`;
+    const cols = [
+      { key: "name", label: "Item" },
+      { key: "min_qty", label: "Minimum", num: true, val: r => fmtNum(r.min_qty) },
+      { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", val: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) : ""; } },
+      { key: "unit", label: "Unit", cls: () => "muted" },
+      { key: "status", label: "Status", sortVal: r => consStatus(r).low ? 0 : 1, html: r => { const s = consStatus(r); return `<span class="pill ${s.cls}">${s.label}</span>`; } },
+      { key: "counted", label: "Counted", sortVal: r => (latestCount(r.id) || {}).counted_on, val: r => { const l = latestCount(r.id); return l ? fmtDate(l.counted_on) : ""; }, cls: () => "muted" },
+      { key: "supplier", label: "Where to buy" },
+      { key: "note", label: "Note", cls: () => "muted" },
+    ];
+    h += `<div class="panel">${renderTable("cons", cols, rows, { onRow: openCons, rowClass: r => consStatus(r).low ? "low" : "", empty: state.consLowOnly ? "Nothing is below the minimum." : "No items." })}</div>`;
+    const arch = db.cons.filter(c => c.archived);
+    if (arch.length) h += `<p class="hint">Archived: ${arch.map(c => `<a href="#" data-consid="${c.id}">${esc(c.name)}</a>`).join(", ")}</p>`;
+    return h;
+  }
+  document.addEventListener("click", (e) => { const a = e.target.closest("[data-consid]"); if (a) { e.preventDefault(); openCons(db.cons.find(c => c.id === Number(a.dataset.consid))); } });
+
+  function sparkline(counts, min) {
+    const pts = counts.filter(c => c.qty != null);
+    if (pts.length < 2) return "";
+    const W = 420, H = 70, P = 6;
+    const xs = pts.map(c => new Date(c.counted_on).getTime()); const ys = pts.map(c => Number(c.qty));
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), yMax = Math.max(...ys, Number(min || 0)) || 1;
+    const X = (x) => P + (x1 === x0 ? 0 : (x - x0) / (x1 - x0)) * (W - 2 * P), Y = (y) => H - P - (y / yMax) * (H - 2 * P);
+    const line = pts.map((c, i) => (i ? "L" : "M") + X(xs[i]).toFixed(1) + " " + Y(ys[i]).toFixed(1)).join(" ");
+    const minLine = min != null ? `<line x1="${P}" x2="${W - P}" y1="${Y(min)}" y2="${Y(min)}" stroke="#c53030" stroke-dasharray="4 3" stroke-width="1"/><text x="${W - P}" y="${Y(min) - 3}" font-size="10" text-anchor="end" fill="#c53030">minimum</text>` : "";
+    return `<svg class="spark" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Stock over time">${minLine}<path d="${line}" fill="none" stroke="#2f6fdb" stroke-width="2"/>${pts.map((c, i) => `<circle cx="${X(xs[i])}" cy="${Y(ys[i])}" r="2.5" fill="#2f6fdb"><title>${fmtDate(c.counted_on)}: ${fmtNum(c.qty)}</title></circle>`).join("")}</svg>`;
+  }
+  function openCons(c) {
+    const counts = c ? db.counts.filter(x => x.consumable_id === c.id).sort((a, b) => a.counted_on.localeCompare(b.counted_on)) : [];
+    const hist = c ? `<div class="mini"><h4>Stock counts (${counts.length})</h4>${sparkline(counts, c.min_qty)}
+      <table class="tbl"><tbody>${counts.slice().reverse().map(x => `<tr class="click" data-count="${x.id}"><td>${fmtDate(x.counted_on)}</td><td class="num">${fmtNum(x.qty)}</td><td class="muted">${esc(x.note || "")}</td><td class="muted">${esc(x.counted_by || "")}</td></tr>`).join("") || `<tr><td class="empty">No counts yet.</td></tr>`}</tbody></table>
+      <div style="margin-top:8px"><button type="button" class="btn small" data-act="addCount" data-cid="${c.id}">+ Add a count</button></div></div>` : "";
+    openForm({ title: c ? c.name : "New consumable", fields: F.cons, values: c || { sort_order: db.cons.reduce((m, x) => Math.max(m, x.sort_order), 0) + 1 }, extra: hist, wide: !!c,
+      onSave: (v) => saveRow("cons", v, c ? c.id : null),
+      onDelete: c ? () => deleteRow("cons", c.id, ["counts"]) : null });
+  }
+  document.addEventListener("click", (e) => {
+    const tr = e.target.closest("[data-count]"); if (!tr) return;
+    const x = db.counts.find(c => c.id === Number(tr.dataset.count)); const c = db.cons.find(k => k.id === x.consumable_id);
+    openForm({ title: "Stock count", sub: c.name, fields: F.count, values: x, onSave: async (v) => { await saveRow("counts", v, x.id); }, onDelete: () => deleteRow("counts", x.id) });
+  });
+  async function saveCount() {
+    const by = ($("countBy").value || "").trim(), date = $("countDate").value || today();
+    if (!by) { toast("Please enter your initials.", true); $("countBy").focus(); return; }
+    rememberInitials(by);
+    const rows = [];
+    for (const el of document.querySelectorAll("[data-cnt]")) {
+      if (el.value === "") continue;
+      const note = (document.querySelector(`[data-cntnote="${el.dataset.cnt}"]`) || {}).value || null;
+      rows.push({ consumable_id: Number(el.dataset.cnt), counted_on: date, qty: Number(el.value), counted_by: by, note: note ? note.trim() : null });
+    }
+    if (!rows.length) { toast("Nothing to save.", true); return; }
+    try {
+      const { error } = await client.from("inv_stock_counts").upsert(rows, { onConflict: "consumable_id,counted_on" });
+      if (error) throw error;
+      state.countMode = false; await load("counts"); render();
+      const low = db.cons.filter(c => !c.archived && consStatus(c).low).length;
+      toast(`Stock count saved (${rows.length} items).` + (low ? ` ${low} below minimum.` : ""));
+    } catch (err) { toast(friendlyError(err), true); }
+  }
+
+  // ============================================================
+  // ACTIWATCHES
+  // ============================================================
+  function viewActiwatches() {
+    const sub = [["devices", "Devices"], ["usage", "Usage log"], ["tests", "Tests"], ["charging", "Charging"], ["docks", "Docking stations"]];
+    let h = `<div class="toolbar"><h2>Actiwatches</h2><div class="subtabs">${sub.map(([k, l]) => `<button data-actitab="${k}" class="${state.actiTab === k ? "active" : ""}">${l}</button>`).join("")}</div><div class="spacer"></div>`;
+    const q = (state.q["a_" + state.actiTab] || "").toLowerCase();
+    const search = `<input type="search" placeholder="Search…" data-search="a_${state.actiTab}" value="${esc(state.q["a_" + state.actiTab] || "")}">`;
+    const match = (r, keys) => !q || keys.map(k => r[k] == null ? "" : String(r[k])).join(" ").toLowerCase().includes(q);
+    if (state.actiTab === "devices") {
+      const stats = new Map(db.watches.map(w => [w.serial, watchStats(w.serial)]));
+      const rows = db.watches.filter(w => (state.showRetired || w.status !== "retired") && match(w, ["serial", "origin", "notes", "status"]));
+      h += `<label class="check"><input type="checkbox" data-filter="showRetired" ${state.showRetired ? "checked" : ""}> Show retired</label>${search}
+        <button class="btn" data-act="bulkCharge">Log charging…</button><button class="btn" data-act="addWatch">+ Watch</button><button class="btn primary" data-act="handOut">Hand out…</button></div>`;
+      const cols = [
+        { key: "serial", label: "Serial", html: r => `<b>${esc(r.serial)}</b>` },
+        { key: "origin", label: "Origin" },
+        { key: "status", label: "Status", sortVal: r => Object.keys(STATUS).indexOf(r.status) + (r.use_first ? 0 : 0.5), html: statusPill },
+        { key: "uses", label: "Uses", num: true, sortVal: r => stats.get(r.serial).uses, val: r => stats.get(r.serial).uses },
+        { key: "problems", label: "Problems", num: true, sortVal: r => stats.get(r.serial).problems, html: r => problemPill(stats.get(r.serial).problems) },
+        { key: "charged", label: "Last charged", sortVal: r => stats.get(r.serial).lastCharge, cls: r => needsCharge(r, stats.get(r.serial)) ? "bad" : "", val: r => { const s = stats.get(r.serial); return s.lastCharge ? fmtDate(s.lastCharge) : "never"; } },
+        { key: "now", label: "Now", sortVal: r => stats.get(r.serial).out ? 0 : 1, html: r => { const o = stats.get(r.serial).out; return o ? `<span class="pill warn">with ${esc(o.participant || "participant")} since ${fmtDate(o.given_on)}</span>` : ""; } },
+        { key: "notes", label: "Notes", cls: () => "muted" },
+      ];
+      h += `<div class="panel">${renderTable("watches", cols, rows, { onRow: r => openWatch(r.serial) })}</div>
+        <p class="hint">Problems = carried over from the old overview + usage + tests (orange ≥ 0.5: recording variable, red ≥ 2: records consistently badly). Red date: not charged for more than ${CONFIG.chargeEveryDays} days.</p>`;
+    } else if (state.actiTab === "usage") {
+      const rows = db.usage.filter(r => match(r, ["serial", "participant", "problem_desc", "remarks"])).slice().reverse();
+      h += `${search}<button class="btn primary" data-act="handOut">Hand out…</button></div>`;
+      h += `<div class="panel">${renderTable("usage", [
+        { key: "serial", label: "Serial" }, { key: "participant", label: "Participant" },
+        { key: "given_on", label: "Given", val: r => fmtDate(r.given_on), sortVal: r => r.given_on },
+        { key: "rec_start", label: "Rec. start", val: r => fmtDate(r.rec_start), sortVal: r => r.rec_start },
+        { key: "rec_end", label: "Rec. end", val: r => fmtDate(r.rec_end), sortVal: r => r.rec_end },
+        { key: "returned_on", label: "Returned", sortVal: r => r.returned_on, html: r => r.returned_on ? fmtDate(r.returned_on) : (r.legacy ? "" : `<span class="pill warn">out</span>`) },
+        { key: "problems", label: "Problems", num: true, html: r => r.problems == null ? "" : problemPill(Number(r.problems)) },
+        { key: "problem_desc", label: "Description", html: r => esc(r.problem_desc || "") + (r.legacy ? ' <span class="pill grey">2022 overview</span>' : "") },
+      ], rows, { onRow: openUsage, limit: state.limit })}</div>`;
+    } else if (state.actiTab === "tests") {
+      const rows = db.tests.filter(r => match(r, ["serial", "tester", "problem_desc"])).slice().reverse();
+      h += `${search}<button class="btn primary" data-act="addTest">+ Test</button></div>`;
+      h += `<div class="panel">${renderTable("tests", [
+        { key: "serial", label: "Serial" }, { key: "tester", label: "By" },
+        { key: "start_on", label: "Start", val: r => fmtDate(r.start_on), sortVal: r => r.start_on },
+        { key: "end_on", label: "End", val: r => fmtDate(r.end_on), sortVal: r => r.end_on },
+        { key: "problems", label: "Problems", num: true, html: r => r.problems == null ? "" : problemPill(Number(r.problems)) },
+        { key: "problem_desc", label: "Description" },
+      ], rows, { onRow: openTest })}</div>`;
+    } else if (state.actiTab === "charging") {
+      const rows = db.charging.filter(r => match(r, ["serial", "initials", "charged_on"])).slice().reverse();
+      h += `${search}<button class="btn primary" data-act="bulkCharge">Log charging…</button></div>`;
+      h += `<div class="panel">${renderTable("charging", [
+        { key: "charged_on", label: "Date", val: r => fmtDate(r.charged_on), sortVal: r => r.charged_on },
+        { key: "serial", label: "Serial" }, { key: "initials", label: "By" },
+      ], rows, { onRow: openCharge, limit: state.limit })}</div>`;
+    } else if (state.actiTab === "docks") {
+      const rows = db.docks.filter(r => match(r, ["serial", "generation", "assigned_to", "notes"]));
+      h += `${search}<button class="btn primary" data-act="addDock">+ Docking station</button></div>`;
+      h += `<div class="panel">${renderTable("docks", [
+        { key: "serial", label: "Serial" }, { key: "generation", label: "Old / new" }, { key: "assigned_to", label: "Where / set" }, { key: "notes", label: "Notes", cls: () => "muted" },
+      ], rows, { onRow: openDock })}</div>`;
+    }
+    return h;
+  }
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-actitab]"); if (b) { state.actiTab = b.dataset.actitab; state.limit = 300; persist(); render(); } });
+
+  function openWatch(serial) {
+    const w = serial ? db.watches.find(x => x.serial === serial) : null;
+    let extra = "", extraTop = "";
+    if (w) {
+      const s = watchStats(w.serial);
+      extraTop = `<div class="stats"><div><b>${s.uses}</b>uses</div><div><b>${problemPill(s.problems)}</b>problems</div><div><b>${s.lastCharge ? fmtDate(s.lastCharge) : "never"}</b>last charged</div><div><b>${s.out ? esc(s.out.participant || "yes") : "–"}</b>out now</div></div>
+        <div class="chips" style="margin-bottom:14px">${s.out ? `<button type="button" class="btn small primary" data-return="${s.out.id}">Mark as returned…</button>` : `<button type="button" class="btn small primary" data-act="handOut" data-serial="${esc(w.serial)}">Hand out…</button>`}
+        <button type="button" class="btn small" data-act="chargeOne" data-serial="${esc(w.serial)}">Charged today</button><button type="button" class="btn small" data-act="addTest" data-serial="${esc(w.serial)}">+ Test</button></div>`;
+      const uses = db.usage.filter(u => u.serial === w.serial).slice().reverse();
+      const tests = db.tests.filter(u => u.serial === w.serial).slice().reverse();
+      const ch = db.charging.filter(u => u.serial === w.serial).slice().reverse();
+      extra = `<div class="mini"><h4>Usage (${uses.length})</h4><table class="tbl"><tbody>${uses.map(u => `<tr class="click" data-usage="${u.id}"><td>${esc(u.participant || "")}</td><td>${fmtDate(u.given_on)} – ${u.returned_on ? fmtDate(u.returned_on) : "<b>out</b>"}</td><td class="num">${u.problems == null ? "" : problemPill(Number(u.problems))}</td><td class="muted">${esc(u.problem_desc || "")}</td></tr>`).join("") || '<tr><td class="muted">none</td></tr>'}</tbody></table>
+        ${tests.length ? `<h4>Tests (${tests.length})</h4><table class="tbl"><tbody>${tests.map(u => `<tr class="click" data-test="${u.id}"><td>${esc(u.tester || "")}</td><td>${fmtDate(u.start_on)} – ${fmtDate(u.end_on)}</td><td class="num">${u.problems == null ? "" : problemPill(Number(u.problems))}</td><td class="muted">${esc(u.problem_desc || "")}</td></tr>`).join("")}</tbody></table>` : ""}
+        <h4>Charging (${ch.length})</h4><p class="muted" style="margin:0">${ch.map(c => fmtDate(c.charged_on) + (c.initials ? " (" + esc(c.initials) + ")" : "")).join(" · ") || "none"}</p></div>`;
+    }
+    openForm({ title: w ? "Actiwatch " + w.serial : "New Actiwatch", fields: F.watch, values: w || { status: "available", legacy_problems: 0, sort_order: db.watches.reduce((m, x) => Math.max(m, x.sort_order), 0) + 1 }, extra, extraTop, wide: !!w,
+      onSave: (v) => saveRow("watches", v, w ? w.serial : null),
+      onDelete: w ? async () => {
+        if (db.usage.some(u => u.serial === w.serial) || db.tests.some(u => u.serial === w.serial) || db.charging.some(u => u.serial === w.serial)) throw new Error("This watch has usage, test or charging records. Set its status to “No longer in use” instead.");
+        return deleteRow("watches", w.serial);
+      } : null });
+  }
+  document.addEventListener("click", (e) => {
+    const u = e.target.closest("[data-usage]"); if (u) { openUsage(db.usage.find(x => x.id === Number(u.dataset.usage))); return; }
+    const t = e.target.closest("[data-test]"); if (t) openTest(db.tests.find(x => x.id === Number(t.dataset.test)));
+  });
+  function openUsage(u) {
+    openForm({ title: u ? "Actiwatch use" : "New use", sub: u ? u.serial + (u.participant ? " · " + u.participant : "") : "", fields: resolve(F.usage), values: u || { given_on: today(), rec_start: today() },
+      onSave: (v) => saveRow("usage", v, u ? u.id : null), onDelete: u ? () => deleteRow("usage", u.id) : null });
+  }
+  function openTest(t, serial) {
+    openForm({ title: t ? "Actiwatch test" : "New test", fields: resolve(F.test), values: t || { serial, tester: myInitials(), start_on: today() },
+      onSave: (v) => saveRow("tests", v, t ? t.id : null), onDelete: t ? () => deleteRow("tests", t.id) : null });
+  }
+  function openCharge(c) {
+    openForm({ title: "Charging", fields: resolve(F.charge), values: c, onSave: (v) => saveRow("charging", v, c.id), onDelete: () => deleteRow("charging", c.id) });
+  }
+  function openDock(d) {
+    openForm({ title: d ? "Docking station " + d.serial : "New docking station", fields: F.dock, values: d || {},
+      onSave: (v) => saveRow("docks", v, d ? d.id : null), onDelete: d ? () => deleteRow("docks", d.id) : null });
+  }
+  function openHandOut(serial) {
+    const outNow = new Set(db.usage.filter(u => !u.legacy && u.given_on && !u.returned_on).map(u => u.serial));
+    const avail = db.watches.filter(w => w.status === "available" && !outNow.has(w.serial))
+      .map(w => ({ w, s: watchStats(w.serial) }))
+      .sort((a, b) => (b.w.use_first - a.w.use_first) || (a.s.problems - b.s.problems) || (a.s.uses - b.s.uses));
+    const opts = [["", "– choose –"]].concat(avail.map(({ w, s }) => [w.serial, `${w.serial}${w.use_first ? " ★" : ""} · ${s.uses} uses · problems ${fmtNum(s.problems)}${needsCharge(w, s) ? " · needs charging" : ""}`]));
+    if (serial && !avail.some(x => x.w.serial === serial)) opts.push([serial, serial]);
+    openForm({ title: "Hand out an Actiwatch", sub: "★ = new watch, use first. The list is sorted: new watches, then fewest problems.",
+      fields: [{ key: "serial", label: "Actiwatch", type: "select", required: true, options: opts, full: true },
+        { key: "participant", label: "Participant (ORSEE no.)", required: true }, { key: "given_on", label: "Given on", type: "date", required: true },
+        { key: "rec_start", label: "Recording starts", type: "date" }, { key: "remarks", label: "Remarks", type: "textarea" }],
+      values: { serial: serial || "", given_on: today(), rec_start: today() }, saveLabel: "Hand out",
+      onSave: (v) => write(client.from("inv_actiwatch_usage").insert(v), "usage", "Handed out " + v.serial + ".") });
+  }
+  function openReturn(id) {
+    const u = db.usage.find(x => x.id === id); if (!u) return;
+    openForm({ title: "Return " + u.serial, sub: `Participant ${u.participant || "?"} · given ${fmtDate(u.given_on)}`,
+      fields: [{ key: "returned_on", label: "Returned on", type: "date", required: true }, { key: "rec_end", label: "Recording end", type: "date" },
+        { key: "problems", label: "Problems", type: "select", numeric: true, required: true, full: true, options: [["", "– choose –"], ["0", "0 – no problem"], ["0.5", "0.5 – recording stopped early / other problem"], ["1", "1 – no data recorded"]] },
+        { key: "problem_desc", label: "Description (technical problems only, not compliance)", type: "textarea" }],
+      values: { returned_on: today(), rec_end: u.rec_end || today(), problems: "", problem_desc: u.problem_desc }, saveLabel: "Save return",
+      onSave: (v) => write(client.from("inv_actiwatch_usage").update(v).eq("id", u.id), "usage", "Return saved.") });
+  }
+  function openBulkCharge() {
+    const list = db.watches.filter(activeWatch).map(w => ({ w, s: watchStats(w.serial) }));
+    const extraTop = `<div class="chips" style="margin-bottom:8px"><button type="button" class="btn small" data-act="selAll">Select all</button><button type="button" class="btn small" data-act="selDue">Only those due</button><button type="button" class="btn small" data-act="selNone">None</button></div>
+      <div class="checklist">${list.map(({ w, s }) => `<label><input type="checkbox" data-chg="${esc(w.serial)}" data-due="${needsCharge(w, s) ? 1 : 0}" ${needsCharge(w, s) ? "checked" : ""}> ${esc(w.serial)} <span class="muted">${s.lastCharge ? ago(s.lastCharge) : "never"}</span></label>`).join("")}</div>`;
+    openForm({ title: "Log charging", sub: "Tick the watches you charged.", fields: [{ key: "charged_on", label: "Charged on", type: "date", required: true }, { key: "initials", label: "Initials", required: true }],
+      values: { charged_on: today(), initials: myInitials() }, extraTop, saveLabel: "Save",
+      onSave: async (v) => {
+        const sel = [...document.querySelectorAll("[data-chg]:checked")].map(x => x.dataset.chg);
+        if (!sel.length) throw new Error("Tick at least one watch.");
+        rememberInitials(v.initials);
+        await write(client.from("inv_actiwatch_charging").insert(sel.map(serial => ({ serial, charged_on: v.charged_on, initials: v.initials }))), "charging", `Charging logged for ${sel.length} watch${sel.length > 1 ? "es" : ""}.`);
+      } });
+  }
+
+  // ============================================================
+  // SET USAGE LOG
+  // ============================================================
+  function viewSetUsage() {
+    const q = (state.q.setuse || "").toLowerCase();
+    const studies = [...new Set(db.setUsage.map(r => r.study).filter(Boolean))].sort();
+    const rows = db.setUsage.filter(r => (!state.setFilter || String(r.set_no || "").trim().startsWith(state.setFilter)) && (!state.studyFilter || r.study === state.studyFilter)
+      && (!q || [r.participant, r.study, r.issue_desc, r.replaced_parts, r.remarks].join(" ").toLowerCase().includes(q))).slice().reverse();
+    const issues = rows.filter(r => Number(r.tech_issue) > 0).length;
+    let h = `<div class="toolbar"><h2>EEG set usage</h2><span class="hint">${rows.length} recordings${issues ? ` · ${issues} with technical issues` : ""}</span><div class="spacer"></div>
+      <select data-filter="setFilter"><option value="">All sets</option>${["1", "2", "3", "4"].map(s => `<option value="${s}" ${state.setFilter === s ? "selected" : ""}>Set ${s}</option>`).join("")}</select>
+      <select data-filter="studyFilter"><option value="">All studies</option>${studies.map(s => `<option ${state.studyFilter === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <input type="search" placeholder="Search…" data-search="setuse" value="${esc(state.q.setuse || "")}">
+      <button class="btn primary" data-act="addSetUse">+ Recording</button></div>`;
+    h += `<div class="panel">${renderTable("setuse", [
+      { key: "used_on", label: "Date", val: r => fmtDate(r.used_on), sortVal: r => r.used_on },
+      { key: "set_no", label: "Set" }, { key: "participant", label: "Participant" }, { key: "study", label: "Study" },
+      { key: "tech_issue", label: "Tech. issue", html: r => Number(r.tech_issue) > 0 ? '<span class="pill low">yes</span>' : (r.tech_issue == null ? "" : '<span class="muted">no</span>') },
+      { key: "sleep_night", label: "Sleep", val: r => r.sleep_night == null ? "" : r.sleep_night ? "yes" : "no" },
+      { key: "issue_desc", label: "Description" }, { key: "replaced_parts", label: "Replaced parts" }, { key: "remarks", label: "Remarks", cls: () => "muted" },
+    ], rows, { onRow: openSetUse, limit: state.limit, rowClass: r => Number(r.tech_issue) > 0 ? "low" : "" })}</div>`;
+    return h;
+  }
+  function openSetUse(r) {
+    const last = db.setUsage[db.setUsage.length - 1] || {};
+    openForm({ title: r ? "Recording" : "New recording", fields: resolve(F.setUse, r), values: r || { used_on: today(), study: last.study, tech_issue: 0, sleep_night: last.sleep_night },
+      onSave: (v) => saveRow("setUsage", v, r ? r.id : null), onDelete: r ? () => deleteRow("setUsage", r.id) : null });
+  }
+
+  // ============================================================
+  // CHANGE HISTORY
+  // ============================================================
+  const TNAME = { inv_kits: "Set / box", inv_kit_items: "Set item", inv_consumables: "Consumable", inv_stock_counts: "Stock count", inv_actiwatches: "Actiwatch", inv_docking_stations: "Docking station", inv_actiwatch_usage: "Actiwatch use", inv_actiwatch_tests: "Actiwatch test", inv_actiwatch_charging: "Charging", inv_set_usage: "Set usage" };
+  const SKIP = new Set(["updated_at", "updated_by", "created_at", "created_by"]);
+  function describe(a) {
+    const r = a.new_data || a.old_data || {};
+    let what = r.name || r.serial || "";
+    if (a.table_name === "inv_kit_items") { const k = db.kits.find(x => x.id === r.kit_id); what = (k ? k.name + ": " : "") + r.name; }
+    if (a.table_name === "inv_stock_counts") { const c = db.cons.find(x => x.id === r.consumable_id); what = (c ? c.name : "") + " · " + fmtDate(r.counted_on); }
+    if (a.table_name === "inv_set_usage") what = [fmtDate(r.used_on), r.set_no ? "set " + r.set_no : "", r.participant].filter(Boolean).join(" · ");
+    if (a.table_name === "inv_actiwatch_usage") what = r.serial + (r.participant ? " · " + r.participant : "");
+    if (a.table_name === "inv_actiwatch_charging") what = r.serial + " · " + fmtDate(r.charged_on);
+    let changes = "";
+    if (a.action === "update" && a.old_data && a.new_data) {
+      changes = Object.keys(a.new_data).filter(k => !SKIP.has(k) && JSON.stringify(a.old_data[k]) !== JSON.stringify(a.new_data[k]))
+        .map(k => `${esc(k.replace(/_/g, " "))}: <s>${esc(a.old_data[k] == null ? "–" : a.old_data[k])}</s> → ${esc(a.new_data[k] == null ? "–" : a.new_data[k])}`).join("; ");
+    } else if (a.action === "insert") changes = Object.entries(a.new_data).filter(([k, v]) => v != null && v !== "" && !SKIP.has(k) && k !== "id").slice(0, 6).map(([k, v]) => `${esc(k.replace(/_/g, " "))}: ${esc(v)}`).join("; ");
+    return { what, changes };
+  }
+  function viewHistory() {
+    if (!state.auditLoaded) { state.auditLoaded = true; loadAudit().then(render).catch(err => toast(friendlyError(err), true)); return `<div class="empty">Loading…</div>`; }
+    const q = (state.q.hist || "").toLowerCase();
+    const rows = state.audit.map(a => Object.assign({}, a, describe(a))).filter(a => !q || (a.what + " " + a.changes + " " + (a.user_email || "") + " " + (TNAME[a.table_name] || "")).toLowerCase().includes(q));
+    return `<div class="toolbar"><h2>Change history</h2><span class="hint">the last 300 changes, newest first</span><div class="spacer"></div><input type="search" placeholder="Search…" data-search="hist" value="${esc(state.q.hist || "")}"><button class="btn" data-act="reloadHist">Refresh</button></div>
+      <div class="panel">${renderTable("hist", [
+        { key: "at", label: "When", val: r => new Date(r.at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }), sortVal: r => r.at },
+        { key: "user_email", label: "Who", val: r => (r.user_email || "").split("@")[0] },
+        { key: "table_name", label: "What", val: r => TNAME[r.table_name] || r.table_name },
+        { key: "action", label: "Action", html: r => `<span class="pill ${r.action === "delete" ? "low" : r.action === "insert" ? "ok" : "info"}">${r.action === "insert" ? "added" : r.action === "delete" ? "deleted" : "changed"}</span>` },
+        { key: "what", label: "Entry" },
+        { key: "changes", label: "Details", html: r => `<span class="diff">${r.changes}</span>` },
+      ], rows, { empty: "No changes recorded yet." })}</div>`;
+  }
+
+  // ============================================================
+  // ACTIONS
+  // ============================================================
+  function act(name, el) {
+    const kit = db.kits.find(k => k.id === state.kitId);
+    switch (name) {
+      case "showAll": state.limit = 1e9; render(); break;
+      case "startCheck": state.kitMode = "check"; render(); break;
+      case "cancelCheck": state.kitMode = "view"; render(); break;
+      case "saveCheck": saveCheck(); break;
+      case "editKit": openKit(kit); break;
+      case "addKit": openKit(null); break;
+      case "addItem": openItem(null, kit); break;
+      case "startCount": state.countMode = true; render(); break;
+      case "cancelCount": state.countMode = false; render(); break;
+      case "saveCount": saveCount(); break;
+      case "addCons": openCons(null); break;
+      case "addCount": { const c = db.cons.find(x => x.id === Number(el.dataset.cid)); openForm({ title: "Add a stock count", sub: c.name, fields: F.count, values: { counted_on: today(), counted_by: myInitials() }, onSave: (v) => saveRow("counts", Object.assign(v, { consumable_id: c.id }), null) }); break; }
+      case "addWatch": openWatch(null); break;
+      case "handOut": openHandOut(el.dataset.serial); break;
+      case "addTest": openTest(null, el.dataset.serial); break;
+      case "chargeOne": write(client.from("inv_actiwatch_charging").insert({ serial: el.dataset.serial, charged_on: today(), initials: myInitials() }), "charging", "Charging logged.").then(() => { closeForm(); }).catch(err => toast(friendlyError(err), true)); break;
+      case "bulkCharge": openBulkCharge(); break;
+      case "selAll": document.querySelectorAll("[data-chg]").forEach(x => x.checked = true); break;
+      case "selNone": document.querySelectorAll("[data-chg]").forEach(x => x.checked = false); break;
+      case "selDue": document.querySelectorAll("[data-chg]").forEach(x => x.checked = x.dataset.due === "1"); break;
+      case "addDock": openDock(null); break;
+      case "addSetUse": openSetUse(null); break;
+      case "reloadHist": loadAudit().then(render).catch(err => toast(friendlyError(err), true)); break;
+    }
+  }
+
+  // ============================================================
+  // EXPORT TO EXCEL
+  // ============================================================
+  $("exportBtn").addEventListener("click", async () => {
+    $("exportBtn").disabled = true;
+    try {
+      if (!window.XLSX) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = res; s.onerror = () => rej(new Error("Could not load the Excel library.")); document.head.appendChild(s); });
+      await Promise.all(Object.keys(T).map(load));
+      const X = window.XLSX, wb = X.utils.book_new();
+      const add = (name, rows) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{}]); X.utils.book_append_sheet(wb, ws, name.slice(0, 31)); };
+      const kname = (id) => (db.kits.find(k => k.id === id) || {}).name;
+      add("EEG sets & parts", db.items.slice().sort((a, b) => (a.kit_id - b.kit_id) || (a.sort_order - b.sort_order)).map(i => ({ "Set / box": kname(i.kit_id), Section: i.section, Item: i.name, Target: num(i.target), Quantity: num(i.qty), "Quantity note": i.qty_note, Clean: i.clean, Damaged: i.damage, Fixing: i.fixing, Works: i.works, Comment: i.comment, "Last checked": i.last_checked, "Checked by": i.checked_by })));
+      add("Sets info", db.kits.map(k => ({ Name: k.name, Type: k.kind, Location: k.location, "Amp master": k.amp_master, "Amp slave": k.amp_slave, "Old master": k.amp_old_master, "PC shortcut": k.pc_shortcut, "Last checked": k.last_checked, "Checked by": k.checked_by, Notes: k.notes })));
+      const dates = [...new Set(db.counts.map(c => c.counted_on))].sort();
+      add("Consumables", db.cons.map(c => { const s = consStatus(c); const row = { Item: c.name, Minimum: num(c.min_qty), Unit: c.unit, "In stock": s.l ? num(s.l.qty) : null, Status: s.label, "Where to buy": c.supplier, Note: c.note, Archived: c.archived ? "yes" : "" }; for (const d of dates) { const x = db.counts.find(k => k.consumable_id === c.id && k.counted_on === d); row[d] = x ? (x.qty != null ? num(x.qty) : x.note) : null; } return row; }));
+      add("Actiwatches", db.watches.map(w => { const s = watchStats(w.serial); return { Serial: w.serial, Origin: w.origin, Status: (STATUS[w.status] || [w.status])[0], "Use first": w.use_first ? "yes" : "", Uses: s.uses, Problems: s.problems, "Last charged": s.lastCharge, "Out with": s.out ? s.out.participant : "", Notes: w.notes }; }));
+      add("Actiwatch usage", db.usage.map(u => ({ Serial: u.serial, Participant: u.participant, Given: u.given_on, "Rec. start": u.rec_start, "Rec. end": u.rec_end, Returned: u.returned_on, Problems: num(u.problems), Description: u.problem_desc, Remarks: u.remarks, "Old overview": u.legacy ? "yes" : "" })));
+      add("Actiwatch tests", db.tests.map(u => ({ Serial: u.serial, By: u.tester, Start: u.start_on, End: u.end_on, Problems: num(u.problems), Description: u.problem_desc })));
+      add("Actiwatch charging", db.charging.map(u => ({ Serial: u.serial, Date: u.charged_on, Initials: u.initials })));
+      add("Docking stations", db.docks.map(u => ({ Serial: u.serial, "Old / new": u.generation, "Where / set": u.assigned_to, Notes: u.notes })));
+      add("Set usage", db.setUsage.map(u => ({ Date: u.used_on, Set: u.set_no, Participant: u.participant, Study: u.study, "Technical issue": num(u.tech_issue), "Sleep night": u.sleep_night == null ? "" : u.sleep_night ? 1 : 0, Description: u.issue_desc, "Replaced parts": u.replaced_parts, Remarks: u.remarks })));
+      X.writeFile(wb, `EEG_lab_inventory_${today()}.xlsx`);
+    } catch (err) { toast(friendlyError(err), true); }
+    finally { $("exportBtn").disabled = false; }
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
