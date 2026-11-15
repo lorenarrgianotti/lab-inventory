@@ -431,8 +431,8 @@ const CONFIG = {
   }
   function pausedBanner(chk, total, what, resumeAct) {
     const n = tickedIds(chk).size;
-    return `<div class="banner" style="margin:12px 16px 0"><span>⏸ A ${what} started on <b>${fmtDate(chk.check_date)}</b>${chk.checked_by ? " by " + esc(chk.checked_by) : ""} is paused: <b>${n} / ${total}</b> rows ticked.</span>
-      <span class="spacer"></span><button class="btn small quiet" data-act="discardCheck" data-scope="${esc(chk.scope)}">Discard</button><button class="btn small primary" data-act="${resumeAct}">Resume</button></div>`;
+    return `<div class="banner" style="margin:12px 16px 0"><span>${n < total ? "⏸" : "✓"} ${what[0].toUpperCase() + what.slice(1)} of <b>${fmtDate(chk.check_date)}</b>${chk.checked_by ? " by " + esc(chk.checked_by) : ""} in progress: <b>${n} / ${total}</b> rows ticked.</span>
+      <span class="spacer"></span><button class="btn small quiet" data-act="discardCheck" data-scope="${esc(chk.scope)}">Discard</button><button class="btn small primary" data-act="${resumeAct}">Open to edit / finish</button></div>`;
   }
 
   async function loadAudit() {
@@ -812,13 +812,15 @@ const CONFIG = {
       h += checkTable(items, isStorage, chk);
     } else {
       if (chk) h += pausedBanner(chk, items.length, "check", "startCheck");
-      const cols = isStorage ? [
+      const kticks = tickedIds(chk);
+      const tickCol = state.checksOk ? [{ key: "tick", label: "✓", sortVal: r => kticks.has(r.id) ? 0 : 1, cls: () => "tickcell", html: r => `<input type="checkbox" class="tick" data-vtick="kit:${kit.id}:${r.id}" ${kticks.has(r.id) ? "checked" : ""} title="Tick when checked (keeps the values shown)">` }] : [];
+      const cols = isStorage ? [...tickCol,
         { key: "name", label: "Item", html: r => esc(r.name) },
         { key: "qty", label: "Qty", num: true, html: r => fmtNum(r.qty) + (r.qty_note ? ` <span class="muted">${esc(r.qty_note)}</span>` : "") },
         { key: "comment", label: "Comment", cls: () => "muted" },
         { key: "last_checked", label: "Last checked", val: r => fmtDate(r.last_checked), sortVal: r => r.last_checked },
         { key: "checked_by", label: "By" },
-      ] : [
+      ] : [...tickCol,
         { key: "name", label: "Item", html: r => esc(r.name) + (r.comment ? `<div class="note">${esc(r.comment)}</div>` : "") },
         { key: "target", label: "Target", num: true, val: r => fmtNum(r.target) },
         { key: "qty", label: "Qty", num: true, cls: r => r.target != null && r.qty != null && Number(r.qty) < Number(r.target) ? "bad" : "", html: r => fmtNum(r.qty) + (r.qty_note ? `<div class="note">${esc(r.qty_note)}</div>` : "") },
@@ -827,14 +829,15 @@ const CONFIG = {
         { key: "fixing", label: "Fixing" },
         { key: "works", label: "Works", cls: r => /not|lent|no\b/i.test(r.works || "") ? "muted" : "" },
       ];
-      h += sectioned(items, cols, "kit" + kit.id, (r) => openItem(r, kit));
+      h += sectioned(items, cols, "kit" + kit.id, (r) => openItem(r, kit), kticks);
     }
     return h + `</div>`;
   }
   // a table with section header rows (sorting turns sections off)
-  function sectioned(items, cols, id, onRow) {
-    if (state.sort[id]) return renderTable(id, cols, items, { onRow, rowClass: itemRowClass });
-    const html = renderTable(id, cols, items, { onRow, rowClass: itemRowClass });
+  function sectioned(items, cols, id, onRow, ticks) {
+    const rowClass = (r) => ticks && ticks.has(r.id) ? "done" : itemRowClass(r);
+    if (state.sort[id]) return renderTable(id, cols, items, { onRow, rowClass });
+    const html = renderTable(id, cols, items, { onRow, rowClass });
     // insert section rows before the first item of every section
     let last = undefined, i = 0;
     return html.replace(/<tr data-i="(\d+)"/g, (m, n) => {
@@ -872,6 +875,7 @@ const CONFIG = {
     if (el.dataset && el.dataset.ck) el.classList.toggle("changed", el.value !== el.dataset.orig);
     if (el.dataset && el.dataset.tick) { tickKitItem(el); return; }
     if (el.dataset && el.dataset.ctick) { tickCount(el); return; }
+    if (el.dataset && el.dataset.vtick) { tickFromView(el); return; }
     if (el.dataset && el.dataset.filter) { state[el.dataset.filter] = el.type === "checkbox" ? el.checked : el.value; render(); }
   });
   document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && hasUnsaved() && !confirmLeave()) return; const v = c.dataset.kitchip; if (v === "compare") state.kitMode = "compare"; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
@@ -998,7 +1002,9 @@ const CONFIG = {
       <input type="search" placeholder="Search…" data-search="cons" value="${esc(state.q.cons || "")}">
       <button class="btn" data-act="addCons">+ Item</button><button class="btn primary" data-act="startCount">${chk ? "Resume stock count" : "New stock count"}</button></div>`;
     if (chk) h += pausedBanner(chk, all.length, "stock count", "startCount").replace('style="margin:12px 16px 0"', "");
+    const cticks = tickedIds(chk);
     const cols = [
+      ...(state.checksOk ? [{ key: "tick", label: "✓", sortVal: r => cticks.has(r.id) ? 0 : 1, cls: () => "tickcell", html: r => `<input type="checkbox" class="tick" data-vtick="stock:${r.id}" ${cticks.has(r.id) ? "checked" : ""} title="Tick when counted (keeps the quantity shown)">` }] : []),
       { key: "name", label: "Item" },
       { key: "min_qty", label: "Minimum", num: true, val: r => fmtNum(r.min_qty) },
       { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", html: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) + (l.note ? `<div class="note" style="font-weight:400">${esc(l.note)}</div>` : "") : ""; } },
@@ -1008,7 +1014,7 @@ const CONFIG = {
       { key: "supplier", label: "Where to buy" },
       { key: "note", label: "Item note", cls: () => "muted" },
     ];
-    h += `<div class="panel">${renderTable("cons", cols, rows, { onRow: openCons, rowClass: r => consStatus(r).low ? "low" : "", empty: state.consLowOnly ? "Nothing is below the minimum." : "No items." })}</div>`;
+    h += `<div class="panel">${renderTable("cons", cols, rows, { onRow: openCons, rowClass: r => cticks.has(r.id) ? "done" : consStatus(r).low ? "low" : "", empty: state.consLowOnly ? "Nothing is below the minimum." : "No items." })}</div>`;
     const arch = db.cons.filter(c => c.archived);
     if (arch.length) h += `<p class="hint">Archived: ${arch.map(c => `<a href="#" data-consid="${c.id}">${esc(c.name)}</a>`).join(", ")}</p>`;
     return h;
@@ -1061,6 +1067,39 @@ const CONFIG = {
       await setTick(chk, id, el.checked);
       el.closest("tr").classList.toggle("done", el.checked); updateProgress();
     } catch (err) { el.checked = !el.checked; toast(friendlyError(err), true); }
+    finally { el.disabled = false; }
+  }
+  // ticking a row in the normal list: starts (or continues) a check and confirms the values shown
+  async function tickFromView(el) {
+    const parts = el.dataset.vtick.split(":"), on = el.checked, by = myInitials();
+    if (!by) { el.checked = !on; toast("Your initials are unknown — start the check with the button first.", true); return; }
+    el.disabled = true;
+    try {
+      if (parts[0] === "stock") {
+        const id = Number(parts[1]), chk = await beginCheck("stock", by), date = chk.check_date;
+        if (on) {
+          const l = db.counts.find(x => x.consumable_id === id && x.counted_on === date) || latestCount(id);
+          if (!l || l.qty == null) { el.checked = false; toast("No quantity known yet — use New stock count to enter it.", true); return; }
+          const r = await client.from("inv_stock_counts").upsert({ consumable_id: id, counted_on: date, qty: l.qty, note: l.note || null, counted_by: chk.checked_by || by }, { onConflict: "consumable_id,counted_on" }).select().single();
+          if (r.error) throw r.error;
+          db.counts = db.counts.filter(x => !(x.consumable_id === id && x.counted_on === date)).concat([r.data]);
+        } else {
+          const r = await client.from("inv_stock_counts").delete().eq("consumable_id", id).eq("counted_on", date);
+          if (r.error) throw r.error;
+          db.counts = db.counts.filter(x => !(x.consumable_id === id && x.counted_on === date));
+        }
+        await setTick(chk, id, on);
+      } else {
+        const kitId = Number(parts[1]), id = Number(parts[2]), chk = await beginCheck("kit:" + kitId, by);
+        if (on) {
+          const r = await client.from("inv_kit_items").update({ last_checked: chk.check_date, checked_by: chk.checked_by || by }).eq("id", id).select().single();
+          if (r.error) throw r.error;
+          db.items[db.items.findIndex(x => x.id === id)] = r.data;
+        }
+        await setTick(chk, id, on);
+      }
+      render();
+    } catch (err) { el.checked = !on; toast(friendlyError(err), true); }
     finally { el.disabled = false; }
   }
   async function saveCount() {
