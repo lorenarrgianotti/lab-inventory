@@ -399,6 +399,14 @@ const CONFIG = {
     for (const c of db.counts) if (c.consumable_id === cid && c.qty != null && (!best || c.counted_on > best.counted_on)) best = c;
     return best;
   }
+  // the most recent stock count entry overall (latest date, then latest saved)
+  function lastStockCount() {
+    let best = null;
+    for (const c of db.counts) if (!best || c.counted_on > best.counted_on || (c.counted_on === best.counted_on && (c.created_at || "") > (best.created_at || ""))) best = c;
+    return best;
+  }
+  // who counted: initials typed in the count, else the account name
+  const countBy = (c) => c ? (c.counted_by || (c.created_by ? c.created_by.split("@")[0].split(/[._-]+/).map(p => p[0].toUpperCase() + p.slice(1)).join(" ") : "")) : "";
   function consStatus(c) {
     const l = latestCount(c.id);
     if (!l) return { cls: "grey", label: "never counted", low: false };
@@ -682,7 +690,7 @@ const CONFIG = {
       ${tile(kitProblems.length, "EEG set items missing / lent out", "kits", { kitMode: "view" }, true)}
       ${tile(charge.length, `Actiwatches to charge (> ${CONFIG.chargeEveryDays} days)`, "actiwatches", { actiTab: "devices" }, true)}
       ${tile(out.length, "Actiwatches out with participants", "actiwatches", { actiTab: "devices" })}
-      ${tile(lastCount ? ago(lastCount) : "–", "last stock count", "consumables", {})}
+      ${tile(lastCount ? ago(lastCount) : "–", "last stock count" + (countBy(lastStockCount()) ? " (" + countBy(lastStockCount()) + ")" : ""), "consumables", {})}
     </div><div class="cards">`;
 
     h += card("Consumables below minimum", lowCons.length, lowCons.length ? `<table class="tbl">${lowCons.map(c => { const s = consStatus(c); return `<tr class="click" data-go="consumables" data-cons="${c.id}"><td>${esc(c.name)}</td><td class="num bad">${fmtNum(s.l.qty)} / ${fmtNum(c.min_qty)} ${esc(c.unit || "")}</td><td class="muted">${esc(c.supplier || "")}</td></tr>`; }).join("")}</table>` : `<div class="ok">Everything is above the minimum.</div>`);
@@ -888,8 +896,8 @@ const CONFIG = {
     const q = (state.q.cons || "").toLowerCase();
     let rows = all.filter(c => !q || (c.name + " " + (c.supplier || "") + " " + (c.note || "")).toLowerCase().includes(q));
     if (state.consLowOnly && !state.countMode) rows = rows.filter(c => consStatus(c).low);
-    const lastCount = db.counts.reduce((m, c) => c.counted_on > m ? c.counted_on : m, "");
-    let h = `<div class="toolbar"><h2>Consumables</h2><span class="hint">${lastCount ? "last stock count " + fmtDate(lastCount) : ""}</span><div class="spacer"></div>`;
+    const lc = lastStockCount();
+    let h = `<div class="toolbar"><h2>Consumables</h2><span class="hint">${lc ? "last stock count " + fmtDate(lc.counted_on) + (countBy(lc) ? " by " + esc(countBy(lc)) : "") : ""}</span><div class="spacer"></div>`;
     if (state.countMode) {
       h += `<button class="btn" data-act="cancelCount">Cancel</button><button class="btn primary" data-act="saveCount">Save stock count</button></div>
         <div class="banner"><span>Enter what is on the shelf now. Quantities and notes are pre-filled with the last count — change only what differs. Items with an empty quantity are skipped.</span>
@@ -907,7 +915,7 @@ const CONFIG = {
       { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", html: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) + (l.note ? `<div class="note" style="font-weight:400">${esc(l.note)}</div>` : "") : ""; } },
       { key: "unit", label: "Unit", cls: () => "muted" },
       { key: "status", label: "Status", sortVal: r => consStatus(r).low ? 0 : 1, html: r => { const s = consStatus(r); return `<span class="pill ${s.cls}">${s.label}</span>`; } },
-      { key: "counted", label: "Counted", sortVal: r => (latestCount(r.id) || {}).counted_on, val: r => { const l = latestCount(r.id); return l ? fmtDate(l.counted_on) : ""; }, cls: () => "muted" },
+      { key: "counted", label: "Last counted", sortVal: r => (latestCount(r.id) || {}).counted_on, val: r => { const l = latestCount(r.id); return l ? fmtDate(l.counted_on) + (countBy(l) ? " · " + countBy(l) : "") : ""; }, cls: () => "muted" },
       { key: "supplier", label: "Where to buy" },
       { key: "note", label: "Item note", cls: () => "muted" },
     ];
