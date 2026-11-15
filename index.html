@@ -424,6 +424,7 @@ const CONFIG = {
     if (r.error) throw r.error;
     db.checks = db.checks.filter(c => c.id !== chk.id); db.ticks = db.ticks.filter(t => t.check_id !== chk.id);
   }
+  const lastChk = (date, by) => date ? `<span style="white-space:nowrap">${fmtDate(date)}${by ? ` <span class="muted">· ${esc(by)}</span>` : ""}</span>` : '<span class="muted">never</span>';
   const hasUnsaved = () => !!document.querySelector("#view input.changed, #view select.changed");
   function updateProgress() {
     const all = document.querySelectorAll("[data-tick], [data-ctick]"), done = document.querySelectorAll("[data-tick]:checked, [data-ctick]:checked");
@@ -814,13 +815,12 @@ const CONFIG = {
       if (chk) h += pausedBanner(chk, items.length, "check", "startCheck");
       const kticks = tickedIds(chk);
       const tickCol = state.checksOk ? [{ key: "tick", label: "✓", sortVal: r => kticks.has(r.id) ? 0 : 1, cls: () => "tickcell", html: r => `<input type="checkbox" class="tick" data-vtick="kit:${kit.id}:${r.id}" ${kticks.has(r.id) ? "checked" : ""} title="Tick when checked (keeps the values shown)">` }] : [];
-      const cols = isStorage ? [...tickCol,
+      const chkCol = { key: "last_checked", label: "Last checked", sortVal: r => r.last_checked, html: r => lastChk(r.last_checked, r.checked_by) };
+      const cols = isStorage ? [...tickCol, chkCol,
         { key: "name", label: "Item", html: r => esc(r.name) },
         { key: "qty", label: "Qty", num: true, html: r => fmtNum(r.qty) + (r.qty_note ? ` <span class="muted">${esc(r.qty_note)}</span>` : "") },
         { key: "comment", label: "Comment", cls: () => "muted" },
-        { key: "last_checked", label: "Last checked", val: r => fmtDate(r.last_checked), sortVal: r => r.last_checked },
-        { key: "checked_by", label: "By" },
-      ] : [...tickCol,
+      ] : [...tickCol, chkCol,
         { key: "name", label: "Item", html: r => esc(r.name) + (r.comment ? `<div class="note">${esc(r.comment)}</div>` : "") },
         { key: "target", label: "Target", num: true, val: r => fmtNum(r.target) },
         { key: "qty", label: "Qty", num: true, cls: r => r.target != null && r.qty != null && Number(r.qty) < Number(r.target) ? "bad" : "", html: r => fmtNum(r.qty) + (r.qty_note ? `<div class="note">${esc(r.qty_note)}</div>` : "") },
@@ -853,16 +853,16 @@ const CONFIG = {
     const ticks = tickedIds(chk);
     const rows = items.map(it => {
       let pre = "";
-      if (it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="9">${esc(it.section)}</td></tr>`; }
+      if (it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="10">${esc(it.section)}</td></tr>`; }
       const done = ticks.has(it.id);
-      const tick = chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-tick="${it.id}" ${done ? "checked" : ""} title="Tick when this row is checked"></td>` : "";
+      const tick = (chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-tick="${it.id}" ${done ? "checked" : ""} title="Tick when this row is checked"></td>` : "") + `<td class="note" style="vertical-align:middle">${lastChk(it.last_checked, it.checked_by)}</td>`;
       const inp = (k, cls = "", type = "text") => `<input data-ck="${it.id}" data-k="${k}" class="${cls}" type="${type}" ${type === "number" ? 'step="any"' : ""} value="${esc(it[k] == null ? "" : it[k])}" data-orig="${esc(it[k] == null ? "" : it[k])}" ${k === "works" ? 'list="dlWorks"' : ""}>`;
       const sel = (k) => `<select data-ck="${it.id}" data-k="${k}" data-orig="${esc(it[k] || "")}">${["", "yes", "no"].concat(it[k] && !["", "yes", "no"].includes(it[k]) ? [it[k]] : []).map(o => `<option value="${esc(o)}" ${o === (it[k] || "") ? "selected" : ""}>${o || "–"}</option>`).join("")}</select>`;
       if (isStorage) return pre + `<tr class="${done ? "done" : ""}">${tick}<td>${esc(it.name)}</td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td colspan="5">${inp("comment")}</td></tr>`;
       return pre + `<tr class="${done ? "done" : ""}">${tick}<td>${esc(it.name)}<div class="note">target ${fmtNum(it.target)}</div></td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td>${sel("clean")}</td><td>${inp("damage")}</td><td>${inp("fixing")}</td><td>${inp("works")}</td><td>${inp("comment")}</td></tr>`;
     }).join("");
     const head = isStorage ? ["Item", "Qty", "Quantity note", "Comment"] : ["Item", "Qty", "Quantity note", "Clean", "Damaged", "Fixing", "Works", "Comment"];
-    return `<div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Checked">✓</th>' : ""}${head.map((x, i) => `<th class="nosort ${i === 1 ? "num" : ""}" ${isStorage && i === 3 ? 'colspan="5"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Checked">✓</th>' : ""}<th class="nosort">Last checked</th>${head.map((x, i) => `<th class="nosort ${i === 1 ? "num" : ""}" ${isStorage && i === 3 ? 'colspan="5"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   document.addEventListener("input", (e) => {
     const el = e.target;
@@ -991,11 +991,11 @@ const CONFIG = {
         ${chk ? '<span class="progress" id="ckProgress"></span>' : ""}
         <div class="field"><label for="countBy">Counted by</label><input id="countBy" value="${esc((chk && chk.checked_by) || myInitials())}" size="6"></div>
         <div class="field"><label for="countDate">Date</label><input id="countDate" type="date" value="${date}" ${chk ? "readonly" : ""}></div></div>`;
-      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Counted">✓</th>' : ""}<th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Count note</th></tr></thead><tbody>${rows.map(c => {
+      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Counted">✓</th>' : ""}<th class="nosort">Last checked</th><th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Count note</th></tr></thead><tbody>${rows.map(c => {
         const l = latestCount(c.id), cur = db.counts.find(x => x.consumable_id === c.id && x.counted_on === date) || l, done = ticks.has(c.id);
         const prev = db.counts.filter(x => x.consumable_id === c.id && x.counted_on < date && x.qty != null).sort((a, b) => b.counted_on.localeCompare(a.counted_on))[0];
         const v = cur && cur.qty != null ? fmtNum(cur.qty) : "", nt = cur && cur.note ? cur.note : "";
-        return `<tr class="${done ? "done" : ""}">${chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-ctick="${c.id}" ${done ? "checked" : ""} title="Tick when this item is counted"></td>` : ""}<td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${prev ? fmtNum(prev.qty) : ""}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional" value="${esc(nt)}" data-orig="${esc(nt)}"></td></tr>`; }).join("")}</tbody></table></div></div>`;
+        return `<tr class="${done ? "done" : ""}">${chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-ctick="${c.id}" ${done ? "checked" : ""} title="Tick when this item is counted"></td>` : ""}<td class="note" style="vertical-align:middle">${(() => { const lc = db.counts.find(x => x.consumable_id === c.id && x.counted_on === date && done) || prev; return lc ? lastChk(lc.counted_on, countBy(lc)) : lastChk(null); })()}</td><td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${prev ? fmtNum(prev.qty) : ""}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional" value="${esc(nt)}" data-orig="${esc(nt)}"></td></tr>`; }).join("")}</tbody></table></div></div>`;
       return h;
     }
     h += `<label class="check"><input type="checkbox" data-filter="consLowOnly" ${state.consLowOnly ? "checked" : ""}> Only below minimum</label>
@@ -1005,12 +1005,12 @@ const CONFIG = {
     const cticks = tickedIds(chk);
     const cols = [
       ...(state.checksOk ? [{ key: "tick", label: "✓", sortVal: r => cticks.has(r.id) ? 0 : 1, cls: () => "tickcell", html: r => `<input type="checkbox" class="tick" data-vtick="stock:${r.id}" ${cticks.has(r.id) ? "checked" : ""} title="Tick when counted (keeps the quantity shown)">` }] : []),
+      { key: "counted", label: "Last checked", sortVal: r => (latestCount(r.id) || {}).counted_on, html: r => { const l = latestCount(r.id); return l ? lastChk(l.counted_on, countBy(l)) : lastChk(null); } },
       { key: "name", label: "Item" },
       { key: "min_qty", label: "Minimum", num: true, val: r => fmtNum(r.min_qty) },
       { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", html: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) + (l.note ? `<div class="note" style="font-weight:400">${esc(l.note)}</div>` : "") : ""; } },
       { key: "unit", label: "Unit", cls: () => "muted" },
       { key: "status", label: "Status", sortVal: r => consStatus(r).low ? 0 : 1, html: r => { const s = consStatus(r); return `<span class="pill ${s.cls}">${s.label}</span>`; } },
-      { key: "counted", label: "Last counted", sortVal: r => (latestCount(r.id) || {}).counted_on, val: r => { const l = latestCount(r.id); return l ? fmtDate(l.counted_on) + (countBy(l) ? " · " + countBy(l) : "") : ""; }, cls: () => "muted" },
       { key: "supplier", label: "Where to buy" },
       { key: "note", label: "Item note", cls: () => "muted" },
     ];
