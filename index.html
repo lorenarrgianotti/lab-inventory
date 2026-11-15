@@ -892,10 +892,10 @@ const CONFIG = {
     let h = `<div class="toolbar"><h2>Consumables</h2><span class="hint">${lastCount ? "last stock count " + fmtDate(lastCount) : ""}</span><div class="spacer"></div>`;
     if (state.countMode) {
       h += `<button class="btn" data-act="cancelCount">Cancel</button><button class="btn primary" data-act="saveCount">Save stock count</button></div>
-        <div class="banner"><span>Enter what is on the shelf now. Fields are pre-filled with the last count — change only what differs. Empty fields are skipped.</span>
+        <div class="banner"><span>Enter what is on the shelf now. Quantities and notes are pre-filled with the last count — change only what differs. Items with an empty quantity are skipped.</span>
         <div class="field"><label for="countBy">Counted by</label><input id="countBy" value="${esc(myInitials())}" size="6"></div>
         <div class="field"><label for="countDate">Date</label><input id="countDate" type="date" value="${today()}"></div></div>`;
-      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr><th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Note</th></tr></thead><tbody>${rows.map(c => { const l = latestCount(c.id); const v = l ? fmtNum(l.qty) : ""; return `<tr><td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${v}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional"></td></tr>`; }).join("")}</tbody></table></div></div>`;
+      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr><th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Count note</th></tr></thead><tbody>${rows.map(c => { const l = latestCount(c.id); const v = l ? fmtNum(l.qty) : ""; return `<tr><td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${v}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional" value="${esc(l && l.note ? l.note : "")}"></td></tr>`; }).join("")}</tbody></table></div></div>`;
       return h;
     }
     h += `<label class="check"><input type="checkbox" data-filter="consLowOnly" ${state.consLowOnly ? "checked" : ""}> Only below minimum</label>
@@ -904,12 +904,12 @@ const CONFIG = {
     const cols = [
       { key: "name", label: "Item" },
       { key: "min_qty", label: "Minimum", num: true, val: r => fmtNum(r.min_qty) },
-      { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", val: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) : ""; } },
+      { key: "stock", label: "In stock", num: true, sortVal: r => { const l = latestCount(r.id); return l ? Number(l.qty) : null; }, cls: r => consStatus(r).low ? "bad" : "", html: r => { const l = latestCount(r.id); return l ? fmtNum(l.qty) + (l.note ? `<div class="note" style="font-weight:400">${esc(l.note)}</div>` : "") : ""; } },
       { key: "unit", label: "Unit", cls: () => "muted" },
       { key: "status", label: "Status", sortVal: r => consStatus(r).low ? 0 : 1, html: r => { const s = consStatus(r); return `<span class="pill ${s.cls}">${s.label}</span>`; } },
       { key: "counted", label: "Counted", sortVal: r => (latestCount(r.id) || {}).counted_on, val: r => { const l = latestCount(r.id); return l ? fmtDate(l.counted_on) : ""; }, cls: () => "muted" },
       { key: "supplier", label: "Where to buy" },
-      { key: "note", label: "Note", cls: () => "muted" },
+      { key: "note", label: "Item note", cls: () => "muted" },
     ];
     h += `<div class="panel">${renderTable("cons", cols, rows, { onRow: openCons, rowClass: r => consStatus(r).low ? "low" : "", empty: state.consLowOnly ? "Nothing is below the minimum." : "No items." })}</div>`;
     const arch = db.cons.filter(c => c.archived);
@@ -1217,7 +1217,7 @@ const CONFIG = {
       add("EEG sets & parts", db.items.slice().sort((a, b) => (a.kit_id - b.kit_id) || (a.sort_order - b.sort_order)).map(i => ({ "Set / box": kname(i.kit_id), Section: i.section, Item: i.name, Target: num(i.target), Quantity: num(i.qty), "Quantity note": i.qty_note, Clean: i.clean, Damaged: i.damage, Fixing: i.fixing, Works: i.works, Comment: i.comment, "Last checked": i.last_checked, "Checked by": i.checked_by })));
       add("Sets info", db.kits.map(k => ({ Name: k.name, Type: k.kind, Location: k.location, "Amp master": k.amp_master, "Amp slave": k.amp_slave, "Old master": k.amp_old_master, "PC shortcut": k.pc_shortcut, "Last checked": k.last_checked, "Checked by": k.checked_by, Notes: k.notes })));
       const dates = [...new Set(db.counts.map(c => c.counted_on))].sort();
-      add("Consumables", db.cons.map(c => { const s = consStatus(c); const row = { Item: c.name, Minimum: num(c.min_qty), Unit: c.unit, "In stock": s.l ? num(s.l.qty) : null, Status: s.label, "Where to buy": c.supplier, Note: c.note, Archived: c.archived ? "yes" : "" }; for (const d of dates) { const x = db.counts.find(k => k.consumable_id === c.id && k.counted_on === d); row[d] = x ? (x.qty != null ? num(x.qty) : x.note) : null; } return row; }));
+      add("Consumables", db.cons.map(c => { const s = consStatus(c); const row = { Item: c.name, Minimum: num(c.min_qty), Unit: c.unit, "In stock": s.l ? num(s.l.qty) : null, "Count note": s.l ? s.l.note : null, Status: s.label, "Where to buy": c.supplier, Note: c.note, Archived: c.archived ? "yes" : "" }; for (const d of dates) { const x = db.counts.find(k => k.consumable_id === c.id && k.counted_on === d); row[d] = x ? (x.qty != null ? num(x.qty) : x.note) : null; } return row; }));
       add("Actiwatches", db.watches.map(w => { const s = watchStats(w.serial); return { Serial: w.serial, Origin: w.origin, Status: (STATUS[w.status] || [w.status])[0], "Use first": w.use_first ? "yes" : "", Uses: s.uses, Problems: s.problems, "Last charged": s.lastCharge, "Out with": s.out ? s.out.participant : "", Notes: w.notes }; }));
       add("Actiwatch usage", db.usage.map(u => ({ Serial: u.serial, Participant: u.participant, Given: u.given_on, "Rec. start": u.rec_start, "Rec. end": u.rec_end, Returned: u.returned_on, Problems: num(u.problems), Description: u.problem_desc, Remarks: u.remarks, "Old overview": u.legacy ? "yes" : "" })));
       add("Actiwatch tests", db.tests.map(u => ({ Serial: u.serial, By: u.tester, Start: u.start_on, End: u.end_on, Problems: num(u.problems), Description: u.problem_desc })));
