@@ -107,6 +107,11 @@ const CONFIG = {
   .tbl td.muted, .muted { color: var(--muted); }
   .tbl td input, .tbl td select { width: 100%; min-width: 60px; border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; background: #fff; }
   .tbl td input.qty { width: 74px; text-align: right; }
+  .tbl td.tickcell { width: 40px; text-align: center; vertical-align: middle; }
+  .tbl td input.tick { width: 18px; height: 18px; min-width: 0; padding: 0; cursor: pointer; accent-color: var(--ok); }
+  .tbl tr.done td { background: #eaf6ee; }
+  .tbl tr.done td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+  .progress { font-weight: 600; color: var(--ok); white-space: nowrap; }
   .tbl td input.changed, .tbl td select.changed { border-color: var(--accent); background: var(--accent-soft); }
   .empty { padding: 26px; text-align: center; color: var(--muted); }
 
@@ -277,6 +282,7 @@ const CONFIG = {
     setUsage: ["inv_set_usage", "used_on", "id"],
   };
   const db = Object.fromEntries(Object.keys(T).map(k => [k, []]));
+  db.checks = []; db.ticks = [];   // open (paused) checks and their ticked rows
 
   const state = {
     user: null, tab: "overview",
@@ -284,7 +290,7 @@ const CONFIG = {
     actiTab: "devices", showRetired: false,
     consLowOnly: false, countMode: false,
     sort: {}, q: {}, setFilter: "", studyFilter: "", limit: 300,
-    audit: [],
+    audit: [], checksOk: false,
   };
   try { const s = JSON.parse(localStorage.getItem("labinv.state") || "{}"); for (const k of ["tab", "kitId", "actiTab"]) if (s[k] != null) state[k] = s[k]; } catch (_) {}
   function persist() { try { localStorage.setItem("labinv.state", JSON.stringify({ tab: state.tab, kitId: state.kitId, actiTab: state.actiTab })); } catch (_) {} }
@@ -367,7 +373,7 @@ const CONFIG = {
     $("whoami").title = state.user ? state.user.email : "";
     const h = location.hash.replace("#", ""); if (TABS.includes(h)) state.tab = h;
     $("view").innerHTML = '<div class="empty">Loading the inventory…</div>';
-    try { await Promise.all(Object.keys(T).map(load)); render(); }
+    try { await Promise.all(Object.keys(T).map(load).concat([loadChecks()])); render(); }
     catch (err) { $("view").innerHTML = `<div class="empty">${esc(friendlyError(err))}</div>`; }
   }
 
@@ -382,6 +388,53 @@ const CONFIG = {
     }
     db[key] = all;
   }
+  // ---------- checks that can be paused (inv_checks + inv_check_ticks) ----------
+  async function loadChecks() {
+    try {
+      const r = await client.from("inv_checks").select("*").is("finished_at", null);
+      if (r.error) throw r.error;
+      db.checks = r.data; db.ticks = [];
+      if (db.checks.length) {
+        const t = await client.from("inv_check_ticks").select("*").in("check_id", db.checks.map(c => c.id));
+        if (t.error) throw t.error;
+        db.ticks = t.data;
+      }
+      state.checksOk = true;
+    } catch (_) { db.checks = []; db.ticks = []; state.checksOk = false; }
+  }
+  const openCheck = (scope) => db.checks.find(c => c.scope === scope) || null;
+  const tickedIds = (chk) => new Set(chk ? db.ticks.filter(t => t.check_id === chk.id).map(t => t.item_id) : []);
+  async function beginCheck(scope, by) {
+    if (!state.checksOk) return null;
+    const existing = openCheck(scope); if (existing) return existing;
+    const r = await client.from("inv_checks").insert({ scope, check_date: today(), checked_by: by || null }).select().single();
+    if (r.error) { if (r.error.code === "23505") { await loadChecks(); return openCheck(scope); } throw r.error; }
+    db.checks.push(r.data); return r.data;
+  }
+  async function setTick(chk, itemId, on) {
+    const r = on ? await client.from("inv_check_ticks").upsert({ check_id: chk.id, item_id: itemId }, { onConflict: "check_id,item_id" })
+                 : await client.from("inv_check_ticks").delete().eq("check_id", chk.id).eq("item_id", itemId);
+    if (r.error) throw r.error;
+    db.ticks = db.ticks.filter(t => !(t.check_id === chk.id && t.item_id === itemId));
+    if (on) db.ticks.push({ check_id: chk.id, item_id: itemId });
+  }
+  async function closeCheck(chk) {
+    if (!chk) return;
+    const r = await client.from("inv_checks").update({ finished_at: new Date().toISOString() }).eq("id", chk.id);
+    if (r.error) throw r.error;
+    db.checks = db.checks.filter(c => c.id !== chk.id); db.ticks = db.ticks.filter(t => t.check_id !== chk.id);
+  }
+  const hasUnsaved = () => !!document.querySelector("#view input.changed, #view select.changed");
+  function updateProgress() {
+    const all = document.querySelectorAll("[data-tick], [data-ctick]"), done = document.querySelectorAll("[data-tick]:checked, [data-ctick]:checked");
+    const el = $("ckProgress"); if (el) el.textContent = `${done.length} / ${all.length} ticked`;
+  }
+  function pausedBanner(chk, total, what, resumeAct) {
+    const n = tickedIds(chk).size;
+    return `<div class="banner" style="margin:12px 16px 0"><span>⏸ A ${what} started on <b>${fmtDate(chk.check_date)}</b>${chk.checked_by ? " by " + esc(chk.checked_by) : ""} is paused: <b>${n} / ${total}</b> rows ticked.</span>
+      <span class="spacer"></span><button class="btn small quiet" data-act="discardCheck" data-scope="${esc(chk.scope)}">Discard</button><button class="btn small primary" data-act="${resumeAct}">Resume</button></div>`;
+  }
+
   async function loadAudit() {
     const { data, error } = await client.from("inv_audit").select("*").order("at", { ascending: false }).limit(300);
     if (error) throw error; state.audit = data;
@@ -648,15 +701,14 @@ const CONFIG = {
   const TABS = ["overview", "kits", "consumables", "actiwatches", "setusage", "history"];
   $("nav").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) go(b.dataset.tab); });
   function go(tab, opts = {}) {
-    if (state.kitMode === "check" && tab !== "kits" && !confirmLeave()) return;
-    if (state.countMode && tab !== "consumables" && !confirmLeave()) return;
+    if ((state.kitMode === "check" || state.countMode) && hasUnsaved() && !confirmLeave()) return;
     state.kitMode = state.kitMode === "check" ? "view" : state.kitMode; state.countMode = false;
     Object.assign(state, opts); state.tab = tab; persist();
     try { history.replaceState(null, "", "#" + tab); } catch (_) {}
     render(); window.scrollTo(0, 0);
   }
-  function confirmLeave() { return window.confirm("You have an unsaved check. Leave without saving?"); }
-  window.addEventListener("beforeunload", (e) => { if (state.kitMode === "check" || state.countMode) { e.preventDefault(); e.returnValue = ""; } });
+  function confirmLeave() { return window.confirm("Changes in rows you have not ticked are not saved yet. Leave anyway? (Ticked rows are saved.)"); }
+  window.addEventListener("beforeunload", (e) => { if ((state.kitMode === "check" || state.countMode) && hasUnsaved()) { e.preventDefault(); e.returnValue = ""; } });
 
   function render() {
     for (const b of $("nav").querySelectorAll("button")) b.classList.toggle("active", b.dataset.tab === state.tab);
@@ -729,7 +781,7 @@ const CONFIG = {
     if (!kits.find(k => k.id === state.kitId) && state.kitMode !== "compare") state.kitId = kits.length ? kits[0].id : null;
     const group = (kind, label) => {
       const ks = kits.filter(k => k.kind === kind); if (!ks.length) return "";
-      return `<span class="lbl">${label}</span>` + ks.map(k => `<button class="chip ${state.kitMode !== "compare" && k.id === state.kitId ? "active" : ""}" data-kitchip="${k.id}">${esc(k.name)}${kind !== "storage" && kitIssues(k).length ? '<span class="dot" title="items missing or lent out"></span>' : ""}</button>`).join("");
+      return `<span class="lbl">${label}</span>` + ks.map(k => `<button class="chip ${state.kitMode !== "compare" && k.id === state.kitId ? "active" : ""}" data-kitchip="${k.id}">${esc(k.name)}${kind !== "storage" && kitIssues(k).length ? '<span class="dot" title="items missing or lent out"></span>' : ""}${openCheck("kit:" + k.id) ? ' <span title="check paused">⏸</span>' : ""}</button>`).join("");
     };
     let h = `<div class="toolbar"><div class="chips">${group("eeg_set", "Sets")}${group("teaching_set", "Teaching")}${group("storage", "Storage")}
       <span class="lbl"></span><button class="chip ${state.kitMode === "compare" ? "active" : ""}" data-kitchip="compare">Compare sets</button></div>
@@ -747,16 +799,19 @@ const CONFIG = {
       kit.amp_old_master ? `Old master: <b>${esc(kit.amp_old_master)}</b>` : "",
       kit.pc_shortcut ? `PC shortcut: <b>${esc(kit.pc_shortcut)}</b>` : "",
     ].filter(Boolean).map(x => `<span>${x}</span>`).join("");
-    h += `<div class="panel"><div class="kithead"><div style="flex:1;min-width:240px"><h2>${esc(kit.name)}</h2><div class="meta">${meta}</div>${kit.notes ? `<div class="note" style="margin-top:6px">${esc(kit.notes)}</div>` : ""}</div>
-      <div class="chips">${state.kitMode === "check"
-        ? `<button class="btn" data-act="cancelCheck">Cancel</button><button class="btn primary" data-act="saveCheck">Save check</button>`
-        : `<button class="btn" data-act="editKit">Edit details</button><button class="btn" data-act="addItem">+ Item</button><button class="btn primary" data-act="startCheck">Start a check</button>`}</div></div>`;
+    h += `<div class="panel"><div class="kithead"><div style="flex:1;min-width:240px"><h2>${esc(kit.name)}</h2><div class="meta">${meta}</div>${kit.notes ? `<div class="note" style="margin-top:6px">${esc(kit.notes)}</div>` : ""}</div>`;
+    const chk = openCheck("kit:" + kit.id);
+    h += `<div class="chips">${state.kitMode === "check"
+        ? `<button class="btn" data-act="cancelCheck" title="Ticked rows are already saved">Pause</button><button class="btn primary" data-act="saveCheck">Finish check</button>`
+        : `<button class="btn" data-act="editKit">Edit details</button><button class="btn" data-act="addItem">+ Item</button><button class="btn primary" data-act="startCheck">${chk ? "Resume check" : "Start a check"}</button>`}</div></div>`;
     if (state.kitMode === "check") {
-      h += `<div class="banner" style="margin:12px 16px 0"><span>Go through the ${esc(kit.kind === "storage" ? "box" : "set")} and correct what differs. Changed fields turn blue. <b>Save check</b> stamps every item as checked today.</span>
-        <div class="field"><label for="checkBy">Checked by (initials)</label><input id="checkBy" value="${esc(myInitials())}" size="6"></div>
-        <div class="field"><label for="checkDate">Date</label><input id="checkDate" type="date" value="${today()}"></div></div>`;
-      h += checkTable(items, isStorage);
+      h += `<div class="banner" style="margin:12px 16px 0"><span>Go through the ${esc(kit.kind === "storage" ? "box" : "set")} row by row: correct what differs, then tick <b>✓</b>. Each ticked row is saved at once, so you can pause and resume later (also on another computer). <b>Finish check</b> when you are done.</span>
+        ${chk ? '<span class="progress" id="ckProgress"></span>' : ""}
+        <div class="field"><label for="checkBy">Checked by (initials)</label><input id="checkBy" value="${esc((chk && chk.checked_by) || myInitials())}" size="6"></div>
+        <div class="field"><label for="checkDate">Date</label><input id="checkDate" type="date" value="${chk ? chk.check_date : today()}"></div></div>`;
+      h += checkTable(items, isStorage, chk);
     } else {
+      if (chk) h += pausedBanner(chk, items.length, "check", "startCheck");
       const cols = isStorage ? [
         { key: "name", label: "Item", html: r => esc(r.name) },
         { key: "qty", label: "Qty", num: true, html: r => fmtNum(r.qty) + (r.qty_note ? ` <span class="muted">${esc(r.qty_note)}</span>` : "") },
@@ -790,52 +845,78 @@ const CONFIG = {
   }
   function itemRowClass(r) { if (r.target != null && r.qty != null && Number(r.qty) < Number(r.target)) return "low"; if (isLent(r)) return "warn"; return ""; }
 
-  function checkTable(items, isStorage) {
+  function checkTable(items, isStorage, chk) {
     let last;
+    const ticks = tickedIds(chk);
     const rows = items.map(it => {
       let pre = "";
-      if (it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="8">${esc(it.section)}</td></tr>`; }
+      if (it.section !== last) { last = it.section; if (it.section) pre = `<tr class="section"><td colspan="9">${esc(it.section)}</td></tr>`; }
+      const done = ticks.has(it.id);
+      const tick = chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-tick="${it.id}" ${done ? "checked" : ""} title="Tick when this row is checked"></td>` : "";
       const inp = (k, cls = "", type = "text") => `<input data-ck="${it.id}" data-k="${k}" class="${cls}" type="${type}" ${type === "number" ? 'step="any"' : ""} value="${esc(it[k] == null ? "" : it[k])}" data-orig="${esc(it[k] == null ? "" : it[k])}" ${k === "works" ? 'list="dlWorks"' : ""}>`;
       const sel = (k) => `<select data-ck="${it.id}" data-k="${k}" data-orig="${esc(it[k] || "")}">${["", "yes", "no"].concat(it[k] && !["", "yes", "no"].includes(it[k]) ? [it[k]] : []).map(o => `<option value="${esc(o)}" ${o === (it[k] || "") ? "selected" : ""}>${o || "–"}</option>`).join("")}</select>`;
-      if (isStorage) return pre + `<tr><td>${esc(it.name)}</td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td colspan="5">${inp("comment")}</td></tr>`;
-      return pre + `<tr><td>${esc(it.name)}<div class="note">target ${fmtNum(it.target)}</div></td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td>${sel("clean")}</td><td>${inp("damage")}</td><td>${inp("fixing")}</td><td>${inp("works")}</td><td>${inp("comment")}</td></tr>`;
+      if (isStorage) return pre + `<tr class="${done ? "done" : ""}">${tick}<td>${esc(it.name)}</td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td colspan="5">${inp("comment")}</td></tr>`;
+      return pre + `<tr class="${done ? "done" : ""}">${tick}<td>${esc(it.name)}<div class="note">target ${fmtNum(it.target)}</div></td><td class="num">${inp("qty", "qty", "number")}</td><td>${inp("qty_note")}</td><td>${sel("clean")}</td><td>${inp("damage")}</td><td>${inp("fixing")}</td><td>${inp("works")}</td><td>${inp("comment")}</td></tr>`;
     }).join("");
     const head = isStorage ? ["Item", "Qty", "Quantity note", "Comment"] : ["Item", "Qty", "Quantity note", "Clean", "Damaged", "Fixing", "Works", "Comment"];
-    return `<div class="tablewrap"><table class="tbl"><thead><tr>${head.map((x, i) => `<th class="nosort ${i === 1 ? "num" : ""}" ${isStorage && i === 3 ? 'colspan="5"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Checked">✓</th>' : ""}${head.map((x, i) => `<th class="nosort ${i === 1 ? "num" : ""}" ${isStorage && i === 3 ? 'colspan="5"' : ""}>${x}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   document.addEventListener("input", (e) => {
     const el = e.target;
     if (el.dataset && el.dataset.ck) el.classList.toggle("changed", el.value !== el.dataset.orig);
-    if (el.dataset && el.dataset.cnt) el.classList.toggle("changed", el.value !== el.dataset.orig);
+    if (el.dataset && (el.dataset.cnt || el.dataset.cntnote)) el.classList.toggle("changed", el.value !== el.dataset.orig);
     if (el.dataset && el.dataset.search) { state.q[el.dataset.search] = el.value; const pos = el.selectionStart; render(); const n = document.querySelector(`[data-search="${el.dataset.search}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) {} } }
   });
   document.addEventListener("change", (e) => {
     const el = e.target;
     if (el.dataset && el.dataset.ck) el.classList.toggle("changed", el.value !== el.dataset.orig);
+    if (el.dataset && el.dataset.tick) { tickKitItem(el); return; }
+    if (el.dataset && el.dataset.ctick) { tickCount(el); return; }
     if (el.dataset && el.dataset.filter) { state[el.dataset.filter] = el.type === "checkbox" ? el.checked : el.value; render(); }
   });
-  document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && !confirmLeave()) return; const v = c.dataset.kitchip; if (v === "compare") state.kitMode = "compare"; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
+  document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && hasUnsaved() && !confirmLeave()) return; const v = c.dataset.kitchip; if (v === "compare") state.kitMode = "compare"; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
 
+  function rowValues(id) {
+    const r = {};
+    for (const el of document.querySelectorAll(`[data-ck="${id}"]`)) {
+      const k = el.dataset.k, v = el.value.trim();
+      r[k] = k === "qty" ? (v === "" ? null : Number(v)) : (v === "" ? null : v);
+    }
+    return r;
+  }
+  async function tickKitItem(el) {
+    const kit = db.kits.find(k => k.id === state.kitId), chk = openCheck("kit:" + kit.id), id = Number(el.dataset.tick);
+    const by = ($("checkBy").value || "").trim(), date = $("checkDate").value || today();
+    if (!by) { el.checked = !el.checked; toast("Please enter your initials first.", true); $("checkBy").focus(); return; }
+    rememberInitials(by); el.disabled = true;
+    try {
+      if (el.checked) {
+        const r = await client.from("inv_kit_items").update(Object.assign(rowValues(id), { last_checked: date, checked_by: by })).eq("id", id).select().single();
+        if (r.error) throw r.error;
+        db.items[db.items.findIndex(x => x.id === id)] = r.data;
+        document.querySelectorAll(`[data-ck="${id}"]`).forEach(x => { x.dataset.orig = x.value; x.classList.remove("changed"); });
+      }
+      await setTick(chk, id, el.checked);
+      el.closest("tr").classList.toggle("done", el.checked); updateProgress();
+    } catch (err) { el.checked = !el.checked; toast(friendlyError(err), true); }
+    finally { el.disabled = false; }
+  }
   async function saveCheck() {
-    const kit = db.kits.find(k => k.id === state.kitId);
+    const kit = db.kits.find(k => k.id === state.kitId), chk = openCheck("kit:" + kit.id);
     const by = ($("checkBy").value || "").trim(), date = $("checkDate").value || today();
     if (!by) { toast("Please enter your initials.", true); $("checkBy").focus(); return; }
+    const open = document.querySelectorAll("[data-tick]:not(:checked)").length;
+    if (chk && open && !window.confirm(`${open} row${open > 1 ? "s are" : " is"} not ticked yet. Finish anyway and mark ${open > 1 ? "them" : "it"} as checked too?`)) return;
     rememberInitials(by);
     const items = db.items.filter(i => i.kit_id === kit.id);
-    const rows = items.map(it => {
-      const r = { id: it.id, kit_id: it.kit_id, name: it.name, last_checked: date, checked_by: by };
-      for (const el of document.querySelectorAll(`[data-ck="${it.id}"]`)) {
-        const k = el.dataset.k, v = el.value.trim();
-        r[k] = k === "qty" ? (v === "" ? null : Number(v)) : (v === "" ? null : v);
-      }
-      return r;
-    });
+    const rows = items.map(it => Object.assign({ id: it.id, kit_id: it.kit_id, name: it.name, last_checked: date, checked_by: by }, rowValues(it.id)));
     const btns = document.querySelectorAll('[data-act="saveCheck"]'); btns.forEach(b => b.disabled = true);
     try {
       const { error } = await client.from("inv_kit_items").upsert(rows, { onConflict: "id" });
       if (error) throw error;
       const r2 = await client.from("inv_kits").update({ last_checked: date, checked_by: by }).eq("id", kit.id);
       if (r2.error) throw r2.error;
+      await closeCheck(chk);
       state.kitMode = "view";
       await Promise.all([load("items"), load("kits")]); render(); toast("Check saved for " + kit.name + ".");
     } catch (err) { toast(friendlyError(err), true); btns.forEach(b => b.disabled = false); }
@@ -898,17 +979,25 @@ const CONFIG = {
     if (state.consLowOnly && !state.countMode) rows = rows.filter(c => consStatus(c).low);
     const lc = lastStockCount();
     let h = `<div class="toolbar"><h2>Consumables</h2><span class="hint">${lc ? "last stock count " + fmtDate(lc.counted_on) + (countBy(lc) ? " by " + esc(countBy(lc)) : "") : ""}</span><div class="spacer"></div>`;
+    const chk = openCheck("stock");
     if (state.countMode) {
-      h += `<button class="btn" data-act="cancelCount">Cancel</button><button class="btn primary" data-act="saveCount">Save stock count</button></div>
-        <div class="banner"><span>Enter what is on the shelf now. Quantities and notes are pre-filled with the last count — change only what differs. Items with an empty quantity are skipped.</span>
-        <div class="field"><label for="countBy">Counted by</label><input id="countBy" value="${esc(myInitials())}" size="6"></div>
-        <div class="field"><label for="countDate">Date</label><input id="countDate" type="date" value="${today()}"></div></div>`;
-      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr><th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Count note</th></tr></thead><tbody>${rows.map(c => { const l = latestCount(c.id); const v = l ? fmtNum(l.qty) : ""; return `<tr><td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${v}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional" value="${esc(l && l.note ? l.note : "")}"></td></tr>`; }).join("")}</tbody></table></div></div>`;
+      const date = chk ? chk.check_date : today(), ticks = tickedIds(chk);
+      h += `<button class="btn" data-act="cancelCount" title="Ticked rows are already saved">Pause</button><button class="btn primary" data-act="saveCount">Finish stock count</button></div>
+        <div class="banner"><span>Enter what is on the shelf now, row by row, then tick <b>✓</b>. Quantities and notes are pre-filled with the last count — change only what differs. Each ticked row is saved at once, so you can pause and resume later. <b>Finish stock count</b> when you are done.</span>
+        ${chk ? '<span class="progress" id="ckProgress"></span>' : ""}
+        <div class="field"><label for="countBy">Counted by</label><input id="countBy" value="${esc((chk && chk.checked_by) || myInitials())}" size="6"></div>
+        <div class="field"><label for="countDate">Date</label><input id="countDate" type="date" value="${date}" ${chk ? "readonly" : ""}></div></div>`;
+      h += `<div class="panel"><div class="tablewrap"><table class="tbl"><thead><tr>${chk ? '<th class="nosort" title="Counted">✓</th>' : ""}<th class="nosort">Item</th><th class="nosort num">Minimum</th><th class="nosort num">Last count</th><th class="nosort num">Now</th><th class="nosort">Unit</th><th class="nosort">Count note</th></tr></thead><tbody>${rows.map(c => {
+        const l = latestCount(c.id), cur = db.counts.find(x => x.consumable_id === c.id && x.counted_on === date) || l, done = ticks.has(c.id);
+        const prev = db.counts.filter(x => x.consumable_id === c.id && x.counted_on < date && x.qty != null).sort((a, b) => b.counted_on.localeCompare(a.counted_on))[0];
+        const v = cur && cur.qty != null ? fmtNum(cur.qty) : "", nt = cur && cur.note ? cur.note : "";
+        return `<tr class="${done ? "done" : ""}">${chk ? `<td class="tickcell"><input type="checkbox" class="tick" data-ctick="${c.id}" ${done ? "checked" : ""} title="Tick when this item is counted"></td>` : ""}<td>${esc(c.name)}</td><td class="num">${fmtNum(c.min_qty)}</td><td class="num muted">${prev ? fmtNum(prev.qty) : ""}</td><td class="num"><input class="qty" type="number" step="any" min="0" data-cnt="${c.id}" value="${v}" data-orig="${v}"></td><td class="muted">${esc(c.unit || "")}</td><td><input data-cntnote="${c.id}" placeholder="optional" value="${esc(nt)}" data-orig="${esc(nt)}"></td></tr>`; }).join("")}</tbody></table></div></div>`;
       return h;
     }
     h += `<label class="check"><input type="checkbox" data-filter="consLowOnly" ${state.consLowOnly ? "checked" : ""}> Only below minimum</label>
       <input type="search" placeholder="Search…" data-search="cons" value="${esc(state.q.cons || "")}">
-      <button class="btn" data-act="addCons">+ Item</button><button class="btn primary" data-act="startCount">New stock count</button></div>`;
+      <button class="btn" data-act="addCons">+ Item</button><button class="btn primary" data-act="startCount">${chk ? "Resume stock count" : "New stock count"}</button></div>`;
+    if (chk) h += pausedBanner(chk, all.length, "stock count", "startCount").replace('style="margin:12px 16px 0"', "");
     const cols = [
       { key: "name", label: "Item" },
       { key: "min_qty", label: "Minimum", num: true, val: r => fmtNum(r.min_qty) },
@@ -951,9 +1040,35 @@ const CONFIG = {
     const x = db.counts.find(c => c.id === Number(tr.dataset.count)); const c = db.cons.find(k => k.id === x.consumable_id);
     openForm({ title: "Stock count", sub: c.name, fields: F.count, values: x, onSave: async (v) => { await saveRow("counts", v, x.id); }, onDelete: () => deleteRow("counts", x.id) });
   });
+  async function tickCount(el) {
+    const chk = openCheck("stock"), id = Number(el.dataset.ctick);
+    const by = ($("countBy").value || "").trim(), date = $("countDate").value || today();
+    const qEl = document.querySelector(`[data-cnt="${id}"]`), nEl = document.querySelector(`[data-cntnote="${id}"]`);
+    if (!by) { el.checked = !el.checked; toast("Please enter your initials first.", true); $("countBy").focus(); return; }
+    if (el.checked && qEl.value === "") { el.checked = false; toast("Enter the quantity first.", true); qEl.focus(); return; }
+    rememberInitials(by); el.disabled = true;
+    try {
+      if (el.checked) {
+        const r = await client.from("inv_stock_counts").upsert({ consumable_id: id, counted_on: date, qty: Number(qEl.value), note: nEl.value.trim() || null, counted_by: by }, { onConflict: "consumable_id,counted_on" }).select().single();
+        if (r.error) throw r.error;
+        db.counts = db.counts.filter(x => !(x.consumable_id === id && x.counted_on === date)).concat([r.data]);
+        for (const x of [qEl, nEl]) { x.dataset.orig = x.value; x.classList.remove("changed"); }
+      } else {
+        const r = await client.from("inv_stock_counts").delete().eq("consumable_id", id).eq("counted_on", date);
+        if (r.error) throw r.error;
+        db.counts = db.counts.filter(x => !(x.consumable_id === id && x.counted_on === date));
+      }
+      await setTick(chk, id, el.checked);
+      el.closest("tr").classList.toggle("done", el.checked); updateProgress();
+    } catch (err) { el.checked = !el.checked; toast(friendlyError(err), true); }
+    finally { el.disabled = false; }
+  }
   async function saveCount() {
+    const chk = openCheck("stock");
     const by = ($("countBy").value || "").trim(), date = $("countDate").value || today();
     if (!by) { toast("Please enter your initials.", true); $("countBy").focus(); return; }
+    const open = document.querySelectorAll("[data-ctick]:not(:checked)").length;
+    if (chk && open && !window.confirm(`${open} item${open > 1 ? "s are" : " is"} not ticked yet. Finish anyway and save ${open > 1 ? "their" : "its"} quantities as shown?`)) return;
     rememberInitials(by);
     const rows = [];
     for (const el of document.querySelectorAll("[data-cnt]")) {
@@ -965,6 +1080,7 @@ const CONFIG = {
     try {
       const { error } = await client.from("inv_stock_counts").upsert(rows, { onConflict: "consumable_id,counted_on" });
       if (error) throw error;
+      await closeCheck(chk);
       state.countMode = false; await load("counts"); render();
       const low = db.cons.filter(c => !c.archived && consStatus(c).low).length;
       toast(`Stock count saved (${rows.length} items).` + (low ? ` ${low} below minimum.` : ""));
@@ -1186,14 +1302,18 @@ const CONFIG = {
     const kit = db.kits.find(k => k.id === state.kitId);
     switch (name) {
       case "showAll": state.limit = 1e9; render(); break;
-      case "startCheck": state.kitMode = "check"; render(); break;
-      case "cancelCheck": state.kitMode = "view"; render(); break;
+      case "startCheck": beginCheck("kit:" + kit.id, myInitials()).then(() => { state.kitMode = "check"; render(); updateProgress(); }).catch(err => toast(friendlyError(err), true)); break;
+      case "cancelCheck": if (hasUnsaved() && !window.confirm("Changes in rows you have not ticked will be lost. Pause anyway?")) break;
+        state.kitMode = "view"; render(); if (openCheck("kit:" + kit.id)) toast("Check paused. Ticked rows are saved — use Resume to continue."); break;
+      case "discardCheck": { const chk = openCheck(el.dataset.scope); if (!chk || !window.confirm("Discard this paused check? Rows already ticked keep their saved values.")) break;
+        closeCheck(chk).then(() => { state.kitMode = "view"; state.countMode = false; render(); toast("Paused check discarded."); }).catch(err => toast(friendlyError(err), true)); break; }
       case "saveCheck": saveCheck(); break;
       case "editKit": openKit(kit); break;
       case "addKit": openKit(null); break;
       case "addItem": openItem(null, kit); break;
-      case "startCount": state.countMode = true; render(); break;
-      case "cancelCount": state.countMode = false; render(); break;
+      case "startCount": beginCheck("stock", myInitials()).then(() => { state.countMode = true; render(); updateProgress(); }).catch(err => toast(friendlyError(err), true)); break;
+      case "cancelCount": if (hasUnsaved() && !window.confirm("Changes in rows you have not ticked will be lost. Pause anyway?")) break;
+        state.countMode = false; render(); if (openCheck("stock")) toast("Stock count paused. Ticked rows are saved — use Resume to continue."); break;
       case "saveCount": saveCount(); break;
       case "addCons": openCons(null); break;
       case "addCount": { const c = db.cons.find(x => x.id === Number(el.dataset.cid)); openForm({ title: "Add a stock count", sub: c.name, fields: F.count, values: { counted_on: today(), counted_by: myInitials() }, onSave: (v) => saveRow("counts", Object.assign(v, { consumable_id: c.id }), null) }); break; }
