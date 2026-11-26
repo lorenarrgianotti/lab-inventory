@@ -254,6 +254,7 @@ const CONFIG = {
 <div id="toast" class="toast" hidden></div>
 <datalist id="dlWorks"><option value="yes"><option value="no"><option value="charged"><option value="not checked"><option value="lent out"></datalist>
 <datalist id="dlSections"></datalist>
+<datalist id="dlItemNames"></datalist>
 <datalist id="dlStudies"></datalist>
 <datalist id="dlOrigins"></datalist>
 
@@ -694,6 +695,7 @@ const CONFIG = {
   function fillDatalists() {
     const opt = (arr) => [...new Set(arr.filter(Boolean))].sort().map(v => `<option value="${esc(v)}">`).join("");
     $("dlSections").innerHTML = opt(db.items.map(i => i.section));
+    $("dlItemNames").innerHTML = opt(db.items.map(i => i.name));
     $("dlStudies").innerHTML = opt(db.setUsage.map(i => i.study));
     $("dlOrigins").innerHTML = opt(db.watches.map(i => i.origin));
   }
@@ -779,15 +781,19 @@ const CONFIG = {
   // ============================================================
   function viewKits() {
     const kits = db.kits.filter(k => !k.archived);
-    if (!kits.find(k => k.id === state.kitId) && state.kitMode !== "compare") state.kitId = kits.length ? kits[0].id : null;
+    const special = state.kitMode === "compare" || state.kitMode === "totals";
+    const kq = state.kitMode === "check" ? "" : (state.q.kits || "").trim().toLowerCase();
+    if (!kits.find(k => k.id === state.kitId) && !special) state.kitId = kits.length ? kits[0].id : null;
     const group = (kind, label) => {
       const ks = kits.filter(k => k.kind === kind); if (!ks.length) return "";
-      return `<span class="lbl">${label}</span>` + ks.map(k => `<button class="chip ${state.kitMode !== "compare" && k.id === state.kitId ? "active" : ""}" data-kitchip="${k.id}">${esc(k.name)}${kind !== "storage" && kitIssues(k).length ? '<span class="dot" title="items missing or lent out"></span>' : ""}${openCheck("kit:" + k.id) ? ' <span title="check paused">⏸</span>' : ""}</button>`).join("");
+      return `<span class="lbl">${label}</span>` + ks.map(k => `<button class="chip ${!special && !kq && k.id === state.kitId ? "active" : ""}" data-kitchip="${k.id}">${esc(k.name)}${kind !== "storage" && kitIssues(k).length ? '<span class="dot" title="items missing or lent out"></span>' : ""}${openCheck("kit:" + k.id) ? ' <span title="check paused">⏸</span>' : ""}</button>`).join("");
     };
     let h = `<div class="toolbar"><div class="chips">${group("eeg_set", "Sets")}${group("teaching_set", "Teaching")}${group("storage", "Storage")}
-      <span class="lbl"></span><button class="chip ${state.kitMode === "compare" ? "active" : ""}" data-kitchip="compare">Compare sets</button></div>
-      <div class="spacer"></div><button class="btn small quiet" data-act="addKit">+ New set / box</button></div>`;
+      <span class="lbl"></span><button class="chip ${state.kitMode === "compare" && !kq ? "active" : ""}" data-kitchip="compare">Compare sets</button><button class="chip ${state.kitMode === "totals" && !kq ? "active" : ""}" data-kitchip="totals" title="Every item name with its total over all sets and boxes — rename or merge names here">Totals &amp; names</button></div>
+      <div class="spacer"></div>${state.kitMode === "check" ? "" : `<input type="search" placeholder="Search all sets & boxes…" data-search="kits" value="${esc(state.q.kits || "")}">`}<button class="btn small quiet" data-act="addKit">+ New set / box</button></div>`;
+    if (kq) return h + viewKitSearch(kq);
     if (state.kitMode === "compare") return h + viewCompare();
+    if (state.kitMode === "totals") return h + viewTotals();
     const kit = kits.find(k => k.id === state.kitId);
     if (!kit) return h + `<div class="panel empty">No sets yet.</div>`;
     const items = db.items.filter(i => i.kit_id === kit.id).sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
@@ -878,7 +884,7 @@ const CONFIG = {
     if (el.dataset && el.dataset.vtick) { tickFromView(el); return; }
     if (el.dataset && el.dataset.filter) { state[el.dataset.filter] = el.type === "checkbox" ? el.checked : el.value; render(); }
   });
-  document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && hasUnsaved() && !confirmLeave()) return; const v = c.dataset.kitchip; if (v === "compare") state.kitMode = "compare"; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
+  document.addEventListener("click", (e) => { const c = e.target.closest("[data-kitchip]"); if (!c) return; if (state.kitMode === "check" && hasUnsaved() && !confirmLeave()) return; const v = c.dataset.kitchip; state.q.kits = ""; if (v === "compare" || v === "totals") state.kitMode = v; else { state.kitId = Number(v); state.kitMode = "view"; } persist(); render(); });
 
   function rowValues(id) {
     const r = {};
@@ -926,6 +932,60 @@ const CONFIG = {
     } catch (err) { toast(friendlyError(err), true); btns.forEach(b => b.disabled = false); }
   }
 
+  const kitName = (id) => (db.kits.find(k => k.id === id) || {}).name || "";
+  const kitOrder = (id) => (db.kits.find(k => k.id === id) || {}).sort_order || 0;
+  function viewKitSearch(q) {
+    const live = new Set(db.kits.filter(k => !k.archived).map(k => k.id));
+    const rows = db.items.filter(i => live.has(i.kit_id) && [i.name, i.section, i.comment, i.qty_note, i.damage, i.fixing, i.works, kitName(i.kit_id)].join(" ").toLowerCase().includes(q))
+      .sort((a, b) => (kitOrder(a.kit_id) - kitOrder(b.kit_id)) || (a.sort_order - b.sort_order));
+    const cons = db.cons.filter(c => !c.archived && (c.name + " " + (c.note || "")).toLowerCase().includes(q));
+    const tot = rows.reduce((s, i) => s + Number(i.qty || 0), 0);
+    let h = `<div class="panel"><div class="kithead"><h2>Search: “${esc(q)}”</h2><span class="hint">${rows.length} item${rows.length === 1 ? "" : "s"} in the sets and boxes${rows.length ? " · " + fmtNum(tot) + " pieces in total" : ""}</span></div>`;
+    h += renderTable("kitsearch", [
+      { key: "kit", label: "Set / box", sortVal: r => kitOrder(r.kit_id), val: r => kitName(r.kit_id) },
+      { key: "name", label: "Item", html: r => esc(r.name) + (r.comment ? `<div class="note">${esc(r.comment)}</div>` : "") },
+      { key: "section", label: "Section", cls: () => "muted" },
+      { key: "target", label: "Target", num: true, val: r => fmtNum(r.target) },
+      { key: "qty", label: "Qty", num: true, cls: r => r.target != null && r.qty != null && Number(r.qty) < Number(r.target) ? "bad" : "", html: r => fmtNum(r.qty) + (r.qty_note ? `<div class="note">${esc(r.qty_note)}</div>` : "") },
+      { key: "last_checked", label: "Last checked", sortVal: r => r.last_checked, html: r => lastChk(r.last_checked, r.checked_by) },
+    ], rows, { onRow: r => openItem(r, db.kits.find(k => k.id === r.kit_id)), rowClass: itemRowClass, empty: "No item found." }) + `</div>`;
+    if (cons.length) h += `<p class="hint">Also in the consumables: ${cons.map(c => `<a href="#" data-consgo="${c.id}">${esc(c.name)}</a>`).join(", ")}</p>`;
+    return h;
+  }
+  function viewTotals() {
+    const live = new Set(db.kits.filter(k => !k.archived).map(k => k.id));
+    const by = new Map();
+    for (const i of db.items) {
+      if (!live.has(i.kit_id)) continue;
+      const n = i.name.trim();
+      if (!by.has(n)) by.set(n, { name: n, items: [], qty: 0, target: 0, hasTarget: false });
+      const g = by.get(n); g.items.push(i); g.qty += Number(i.qty || 0);
+      if (i.target != null) { g.target += Number(i.target); g.hasTarget = true; }
+    }
+    const rows = [...by.values()].map(g => Object.assign(g, { items: g.items.sort((a, b) => kitOrder(a.kit_id) - kitOrder(b.kit_id)) })).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+    // names that look alike: the same once the part in brackets is removed, or one starts with the other
+    const base = (n) => n.toLowerCase().replace(/\(.*?\)/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+    const similar = new Map(rows.map(g => [g.name, rows.filter(o => o !== g && (base(o.name) === base(g.name) || base(o.name).startsWith(base(g.name) + " ") || base(g.name).startsWith(base(o.name) + " "))).map(o => o.name)]));
+    let h = `<div class="panel"><div class="kithead"><div style="flex:1"><h2>Totals &amp; names</h2><div class="meta"><span>Every item name with its total over all sets and boxes. Click a name to <b>rename</b> it everywhere — renaming it to an existing name merges the two.</span><span><span class="pill warn">similar</span> = another name is almost the same (hover to see it): check whether they are the same thing.</span></div></div></div>`;
+    h += renderTable("totals", [
+      { key: "name", label: "Item name", html: r => esc(r.name) + (similar.get(r.name).length ? ` <span class="pill warn" title="Similar: ${esc(similar.get(r.name).join(" · "))}">similar</span>` : "") },
+      { key: "qty", label: "Total present", num: true, val: r => fmtNum(r.qty) },
+      { key: "target", label: "Total target", num: true, sortVal: r => r.hasTarget ? r.target : null, val: r => r.hasTarget ? fmtNum(r.target) : "" },
+      { key: "n", label: "Where", sortVal: r => r.items.length, html: r => r.items.map(i => `<span style="white-space:nowrap">${esc(kitName(i.kit_id))}: <b>${fmtNum(i.qty) || "–"}</b></span>`).join(" · ") },
+    ], rows, { onRow: openRename, empty: "No items." }) + `</div>`;
+    return h;
+  }
+  function openRename(g) {
+    openForm({ title: "Rename “" + g.name + "”", sub: `${g.items.length} item${g.items.length > 1 ? "s" : ""} in: ${[...new Set(g.items.map(i => kitName(i.kit_id)))].join(", ")}`,
+      fields: [{ key: "name", label: "New name (pick an existing name to merge)", required: true, list: "dlItemNames", full: true }],
+      values: { name: g.name }, saveLabel: "Rename everywhere",
+      onSave: async (v) => {
+        const nn = v.name.trim(); if (nn === g.name) return;
+        await write(client.from("inv_kit_items").update({ name: nn }).in("id", g.items.map(i => i.id)), "items", `Renamed ${g.items.length} item${g.items.length > 1 ? "s" : ""}.`);
+      } });
+  }
+  document.addEventListener("click", (e) => { const a = e.target.closest("[data-consgo]"); if (a) { e.preventDefault(); const c = db.cons.find(x => x.id === Number(a.dataset.consgo)); go("consumables"); openCons(c); } });
+
   function viewCompare() {
     const sets = db.kits.filter(k => !k.archived && k.kind !== "storage");
     const kinds = [["eeg_set", "EEG sets"], ["teaching_set", "Teaching sets"]];
@@ -948,9 +1008,42 @@ const CONFIG = {
   }
 
   function openItem(it, kit) {
-    openForm({ title: it ? it.name : "New item", sub: kit.name + (it && it.updated_by ? ` · last changed ${ago(it.updated_at.slice(0, 10))} by ${it.updated_by}` : ""), fields: F.item, values: it || { sort_order: nextOrder(kit.id), section: lastSection(kit.id) },
-      onSave: (v) => saveRow("items", Object.assign(v, { kit_id: kit.id }), it ? it.id : null),
+    const same = it ? db.items.filter(x => x.id !== it.id && x.name.trim() === it.name.trim()) : [];
+    const fields = F.item.map(f => f.key === "name" ? Object.assign({}, f, { list: "dlItemNames" }) : f);
+    if (it) {
+      fields.push({ key: "move_to", label: "Belongs to (move it)", type: "select", full: true,
+        options: db.kits.filter(k => !k.archived).map(k => [String(k.id), k.name + (k.id === kit.id ? " (here)" : "")]).concat([["cons", "→ Consumables (stock room)"]]),
+        help: "Moving to the consumables creates a consumable with this quantity as its first count." });
+      if (same.length) fields.push({ key: "rename_all", label: `When renaming, rename the same item in the ${same.length} other set${same.length > 1 ? "s" : ""}/box${same.length > 1 ? "es" : ""} too`, type: "check", full: true });
+    }
+    openForm({ title: it ? it.name : "New item", sub: kit.name + (it && it.updated_by ? ` · last changed ${ago(it.updated_at.slice(0, 10))} by ${it.updated_by}` : ""), fields,
+      values: it ? Object.assign({}, it, { move_to: String(kit.id), rename_all: true }) : { sort_order: nextOrder(kit.id), section: lastSection(kit.id) },
+      onSave: async (v) => {
+        const moveTo = v.move_to, renameAll = v.rename_all; delete v.move_to; delete v.rename_all;
+        if (!it) return saveRow("items", Object.assign(v, { kit_id: kit.id }), null);
+        if (moveTo === "cons") return moveItemToCons(it, v);
+        const target = Number(moveTo || kit.id);
+        if (target !== kit.id) Object.assign(v, { kit_id: target, sort_order: nextOrder(target), section: v.section && db.items.some(x => x.kit_id === target && x.section === v.section) ? v.section : lastSection(target) });
+        if (renameAll && same.length && v.name.trim() !== it.name.trim()) {
+          const r = await client.from("inv_kit_items").update({ name: v.name.trim() }).in("id", same.map(x => x.id));
+          if (r.error) throw r.error;
+        }
+        await saveRow("items", v, it.id);
+        if (target !== kit.id) toast("Moved to " + kitName(target) + ".");
+      },
       onDelete: it ? () => deleteRow("items", it.id) : null });
+  }
+  async function moveItemToCons(it, v) {
+    const r = await client.from("inv_consumables").insert({ name: v.name, min_qty: v.target, note: [v.comment, v.qty_note].filter(Boolean).join("; ") || null,
+      sort_order: db.cons.reduce((m, x) => Math.max(m, x.sort_order), 0) + 1 }).select().single();
+    if (r.error) throw r.error;
+    if (v.qty != null) {
+      const c = await client.from("inv_stock_counts").insert({ consumable_id: r.data.id, counted_on: v.last_checked || today(), qty: v.qty, counted_by: v.checked_by || myInitials() || null });
+      if (c.error) throw c.error;
+    }
+    const d = await client.from("inv_kit_items").delete().eq("id", it.id);
+    if (d.error) throw d.error;
+    await Promise.all(["cons", "counts", "items"].map(load)); render(); toast("Moved to the consumables.");
   }
   const nextOrder = (kid) => db.items.filter(i => i.kit_id === kid).reduce((m, i) => Math.max(m, i.sort_order || 0), 0) + 1;
   const lastSection = (kid) => { const its = db.items.filter(i => i.kit_id === kid).sort((a, b) => b.sort_order - a.sort_order); return its.length ? its[0].section : null; };
@@ -1021,6 +1114,16 @@ const CONFIG = {
   }
   document.addEventListener("click", (e) => { const a = e.target.closest("[data-consid]"); if (a) { e.preventDefault(); openCons(db.cons.find(c => c.id === Number(a.dataset.consid))); } });
 
+  async function moveConsToKit(c, v, kitId) {
+    const l = latestCount(c.id);
+    const r = await client.from("inv_kit_items").insert({ kit_id: kitId, name: v.name, target: v.min_qty, qty: l ? l.qty : null, qty_note: l && l.note ? l.note : null,
+      comment: [v.note, v.unit ? "unit: " + v.unit : "", v.supplier ? "where to buy: " + v.supplier : ""].filter(Boolean).join("; ") || null,
+      last_checked: l ? l.counted_on : null, checked_by: l ? l.counted_by : null, sort_order: nextOrder(kitId), section: lastSection(kitId) });
+    if (r.error) throw r.error;
+    const a = await client.from("inv_consumables").update(Object.assign(v, { archived: true })).eq("id", c.id);
+    if (a.error) throw a.error;
+    await Promise.all(["cons", "items"].map(load)); render(); toast("Moved to " + kitName(kitId) + " (the consumable is archived).");
+  }
   function sparkline(counts, min) {
     const pts = counts.filter(c => c.qty != null);
     if (pts.length < 2) return "";
@@ -1037,8 +1140,15 @@ const CONFIG = {
     const hist = c ? `<div class="mini"><h4>Stock counts (${counts.length})</h4>${sparkline(counts, c.min_qty)}
       <table class="tbl"><tbody>${counts.slice().reverse().map(x => `<tr class="click" data-count="${x.id}"><td>${fmtDate(x.counted_on)}</td><td class="num">${fmtNum(x.qty)}</td><td class="muted">${esc(x.note || "")}</td><td class="muted">${esc(x.counted_by || "")}</td></tr>`).join("") || `<tr><td class="empty">No counts yet.</td></tr>`}</tbody></table>
       <div style="margin-top:8px"><button type="button" class="btn small" data-act="addCount" data-cid="${c.id}">+ Add a count</button></div></div>` : "";
-    openForm({ title: c ? c.name : "New consumable", fields: F.cons, values: c || { sort_order: db.cons.reduce((m, x) => Math.max(m, x.sort_order), 0) + 1 }, extra: hist, wide: !!c,
-      onSave: (v) => saveRow("cons", v, c ? c.id : null),
+    const fields = c ? F.cons.concat([{ key: "move_to", label: "Belongs to (move it)", type: "select", full: true,
+      options: [["", "Consumables (stock room) — here"]].concat(db.kits.filter(k => !k.archived).map(k => [String(k.id), "→ " + k.name])),
+      help: "Moving to a set or box adds it there with the last counted quantity; the consumable is archived with its count history." }]) : F.cons;
+    openForm({ title: c ? c.name : "New consumable", fields, values: c ? Object.assign({}, c, { move_to: "" }) : { sort_order: db.cons.reduce((m, x) => Math.max(m, x.sort_order), 0) + 1 }, extra: hist, wide: !!c,
+      onSave: async (v) => {
+        const moveTo = v.move_to; delete v.move_to;
+        if (c && moveTo) return moveConsToKit(c, v, Number(moveTo));
+        return saveRow("cons", v, c ? c.id : null);
+      },
       onDelete: c ? () => deleteRow("cons", c.id, ["counts"]) : null });
   }
   document.addEventListener("click", (e) => {
